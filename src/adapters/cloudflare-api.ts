@@ -3,7 +3,7 @@ import { decoder } from '../domain/decode.ts'
 import { fieldsOf, isSuccess, refusalFieldsOf, send } from './http.ts'
 
 import type { Fields } from '../domain/decode.ts'
-import type { PlatformCredentials } from '../domain/platform.ts'
+import type { CloudflareCredentials } from '../domain/platform.ts'
 import type { Reply } from './http.ts'
 
 const API = 'https://api.cloudflare.com/client/v4'
@@ -15,7 +15,7 @@ export type Account = {
 
 export const decode = decoder(message => new Error(`Cloudflare: ${message}`))
 
-export function accountOf(credentials: PlatformCredentials): Account {
+export function accountOf(credentials: CloudflareCredentials): Account {
 	return {
 		id: credentials.cloudflareAccount,
 		token: credentials.cloudflareToken,

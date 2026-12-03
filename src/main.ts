@@ -6,6 +6,7 @@ import { deployBuild } from './commands/deploy-build.ts'
 import { deployDiscover } from './commands/deploy-discover.ts'
 import { deployPlan } from './commands/deploy-plan.ts'
 import { deployRelease } from './commands/deploy-release.ts'
+import { deployVerify } from './commands/deploy-verify.ts'
 import { discover } from './commands/discover.ts'
 import { causeOf, Refusal } from './domain/refusal.ts'
 
@@ -17,6 +18,7 @@ const COMMANDS: Record<string, () => Promise<void>> = {
 	'deploy-anchor': deployAnchor,
 	'deploy-discover': deployDiscover,
 	'deploy-build': deployBuild,
+	'deploy-verify': deployVerify,
 	'deploy-release': deployRelease,
 }
 const USAGE_ERROR = 2

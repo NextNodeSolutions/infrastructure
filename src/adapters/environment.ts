@@ -35,6 +35,13 @@ export function takeVariable(name: string): string {
 	return taken
 }
 
+// Read once and remove even when unset or empty, as GitHub renders an unset variable.
+export function takeOptionalVariable(name: string): string | undefined {
+	const taken = process.env[name]
+	Reflect.deleteProperty(process.env, name)
+	return taken || undefined
+}
+
 export type ToolEnvironment = Readonly<Record<string, string>>
 
 const INHERITED = ['PATH', 'HOME']

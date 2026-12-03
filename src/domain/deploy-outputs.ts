@@ -1,3 +1,4 @@
+import type { Declaration } from './declaration.ts'
 import type { Deployable, DeployEntry } from './deployable.ts'
 import type { Executor } from './executor.ts'
 import type { Toolchain } from './toolchain.ts'
@@ -13,6 +14,11 @@ export type DeployOutputs = {
 	readonly builds: string
 }
 
+export type VerifyOutputs = {
+	readonly program: string
+	readonly vault: string
+}
+
 export type Deploying = {
 	readonly toolchain: Toolchain
 	readonly executor: Executor
@@ -22,9 +28,17 @@ export type Deploying = {
 export const NOTHING_TO_DEPLOY: DeployOutputs = { node: '', builds: '[]' }
 
 const ANCHOR_NEEDED = 'true'
+const VAULT_NEEDED = 'true'
 
 export function planOutputs(standing: Standing): PlanOutputs {
 	return { anchor: standing === 'missing' ? ANCHOR_NEEDED : '' }
+}
+
+export function verifyOutputs(
+	program: string,
+	kind: Declaration['kind'],
+): VerifyOutputs {
+	return { program, vault: kind === 'worker' ? VAULT_NEEDED : '' }
 }
 
 export function deployOutputs(deploying: Deploying): DeployOutputs {
