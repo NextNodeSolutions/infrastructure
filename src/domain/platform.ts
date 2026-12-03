@@ -33,7 +33,7 @@ function normalizeVaultApi(rawUrl: string | undefined): string {
 	const trimmed = rawUrl?.trim()
 	if (!trimmed) {
 		throw new Error(
-			`${VAULT_VARIABLES.url} is not set: configure the Infisical HTTPS base URL as a GitHub organization variable`,
+			`${VAULT_VARIABLES.url} is not set: configure the Infisical HTTPS base URL as a GitHub organization secret`,
 		)
 	}
 	let parsed: URL
@@ -120,7 +120,7 @@ export type CloudflareCredentials = Pick<
 >
 
 // Only Release reads or writes this bucket, including its immutable ownership claims.
-export const STATE_BUCKET = 'nextnode-central-deploy-state'
+export const STATE_BUCKET = 'nextnode-ci-state'
 
 // The workflow every release runs in. npm trusts it per package by this file name alone.
 export const DEPLOY_WORKFLOW_FILE = 'deploy.yml'

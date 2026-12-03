@@ -140,7 +140,7 @@ jobs:
                   GITHUB_TOKEN: ${{ github.token }}
                   DEPLOYABLE: ${{ toJSON(matrix) }}
                   PROGRAM: ${{ steps.verify.outputs.program }}
-                  NEXTNODE_DEPLOY_INFISICAL_URL: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_URL }}
+                  NEXTNODE_DEPLOY_INFISICAL_URL: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL }}
                   NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID }}
                   NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID }}
                   NEXTNODE_DEPLOY_INFISICAL_ENVIRONMENT: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_ENVIRONMENT }}
