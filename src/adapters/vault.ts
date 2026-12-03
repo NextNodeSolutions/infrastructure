@@ -2,6 +2,7 @@ import { decoder } from '../domain/decode.ts'
 import {
 	decodeVaultConfig,
 	PLATFORM_SECRETS,
+	refuseUntrustedTailnetHost,
 	VAULT_VARIABLES,
 } from '../domain/platform.ts'
 
@@ -9,6 +10,7 @@ import { takeOptionalVariable } from './environment.ts'
 import { maskSecret } from './github.ts'
 import { fieldsOf, isSuccess, messageOf, send } from './http.ts'
 import { identityToken } from './run-identity.ts'
+import { readTailnetStatus } from './tailscale.ts'
 import { until } from './wait.ts'
 
 import type {
@@ -25,12 +27,12 @@ const decode = decoder(message => new Error(`The vault: ${message}`))
 const REACH_PATIENCE = { everyMs: 2000, forMs: 60_000 }
 
 export function takeVaultConfig(): RawVaultConfig {
+	const url = takeOptionalVariable(VAULT_VARIABLES.url)
+	if (url) maskSecret(url)
 	return {
-		url: takeOptionalVariable(VAULT_VARIABLES.url),
+		url,
 		identity: takeOptionalVariable(VAULT_VARIABLES.identity),
 		project: takeOptionalVariable(VAULT_VARIABLES.project),
-		environment: takeOptionalVariable(VAULT_VARIABLES.environment),
-		audience: takeOptionalVariable(VAULT_VARIABLES.audience),
 	}
 }
 
@@ -110,6 +112,9 @@ async function openVault(
 	raw: RawVaultConfig,
 ): Promise<{ readonly vault: VaultConfig; readonly token: string }> {
 	const vault = decodeVaultConfig(raw)
+	maskSecret(vault.hostname)
+	maskSecret(vault.api)
+	refuseUntrustedTailnetHost(vault.hostname, await readTailnetStatus())
 	const token = await login(
 		vault,
 		await identityToken(identity, vault.audience),

@@ -1,12 +1,10 @@
 // Runtime variables that name the self-hosted Infisical endpoint and OIDC binding.
-// None of these is a secret: the vault admits a run by the claims of its GitHub token
-// over the private tailnet, never by knowing an id.
+// Audience and environment stay pinned here so a repository cannot redirect OIDC minting
+// to another service's audience.
 export const VAULT_VARIABLES = {
 	url: 'NEXTNODE_DEPLOY_INFISICAL_URL',
 	identity: 'NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID',
 	project: 'NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID',
-	environment: 'NEXTNODE_DEPLOY_INFISICAL_ENVIRONMENT',
-	audience: 'NEXTNODE_DEPLOY_INFISICAL_AUDIENCE',
 } as const
 
 export const VAULT_DEFAULTS = {
@@ -20,41 +18,70 @@ export type RawVaultConfig = {
 
 export type VaultConfig = {
 	readonly api: string
+	readonly hostname: string
 	readonly identity: string
 	readonly project: string
 	readonly environment: string
 	readonly audience: string
 }
 
+export type TailnetStatus = {
+	readonly backendState: string
+	readonly magicDnsEnabled: boolean
+	readonly magicDnsSuffix: string
+	readonly peerHostnames: readonly string[]
+}
+
 const TRAILING_SLASHES = /\/+$/
 const WHITESPACE = /\s/
+const TAILNET_HOST =
+	/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$/
+const RUNNING_STATE = 'Running'
 
-function normalizeVaultApi(rawUrl: string | undefined): string {
+function parseVaultUrl(rawUrl: string | undefined): URL {
 	const trimmed = rawUrl?.trim()
 	if (!trimmed) {
 		throw new Error(
 			`${VAULT_VARIABLES.url} is not set: configure the Infisical HTTPS base URL as a GitHub organization secret`,
 		)
 	}
-	let parsed: URL
 	try {
-		parsed = new URL(trimmed)
+		return new URL(trimmed)
 	} catch (failure: unknown) {
 		throw new Error(`${VAULT_VARIABLES.url} must be a valid HTTPS URL`, {
 			cause: failure,
 		})
 	}
-	if (parsed.protocol !== 'https:') {
-		throw new Error(`${VAULT_VARIABLES.url} must use https`)
+}
+
+function normalizeVaultEndpoint(rawUrl: string | undefined): {
+	readonly api: string
+	readonly hostname: string
+} {
+	const parsed = parseVaultUrl(rawUrl)
+	if (parsed.protocol !== 'https:' || parsed.port !== '') {
+		throw new Error(
+			`${VAULT_VARIABLES.url} must use https on the default port`,
+		)
 	}
 	if (parsed.username || parsed.password || parsed.search || parsed.hash) {
 		throw new Error(
 			`${VAULT_VARIABLES.url} must be a base URL without credentials, query or fragment`,
 		)
 	}
+	const hostname = parsed.hostname.toLowerCase()
+	if (!TAILNET_HOST.test(hostname)) {
+		throw new Error(
+			`${VAULT_VARIABLES.url} must target a Tailscale MagicDNS host (<host>.<tailnet>.ts.net)`,
+		)
+	}
 	const path = parsed.pathname.replace(TRAILING_SLASHES, '')
-	const apiPath = path.endsWith('/api') ? path : `${path}/api`
-	return `${parsed.origin}${apiPath}`
+	if (path !== '' && path !== '/api') {
+		throw new Error(
+			`${VAULT_VARIABLES.url} must have an empty path or /api`,
+		)
+	}
+	return { api: `https://${hostname}/api`, hostname }
 }
 
 function requiredIdentifier(
@@ -73,34 +100,49 @@ function requiredIdentifier(
 	return trimmed
 }
 
-function optionalIdentifier(
-	rawIdentifier: string | undefined,
-	fallback: string,
-	variable: string,
-): string {
-	const trimmed = rawIdentifier?.trim()
-	if (!trimmed) return fallback
-	if (WHITESPACE.test(trimmed)) {
-		throw new Error(`${variable} must not contain whitespace`)
-	}
-	return trimmed
-}
-
 export function decodeVaultConfig(raw: RawVaultConfig): VaultConfig {
+	const { api, hostname } = normalizeVaultEndpoint(raw.url)
 	return {
-		api: normalizeVaultApi(raw.url),
+		api,
+		hostname,
 		identity: requiredIdentifier(raw.identity, VAULT_VARIABLES.identity),
 		project: requiredIdentifier(raw.project, VAULT_VARIABLES.project),
-		environment: optionalIdentifier(
-			raw.environment,
-			VAULT_DEFAULTS.environment,
-			VAULT_VARIABLES.environment,
-		),
-		audience: optionalIdentifier(
-			raw.audience,
-			VAULT_DEFAULTS.audience,
-			VAULT_VARIABLES.audience,
-		),
+		environment: VAULT_DEFAULTS.environment,
+		audience: VAULT_DEFAULTS.audience,
+	}
+}
+
+// Ensures the configured vault hostname belongs to the live tailnet peer map before
+// minting an OIDC JWT, preventing single-secret overrides from leaking a token off-tailnet.
+export function refuseUntrustedTailnetHost(
+	hostname: string,
+	status: TailnetStatus,
+): void {
+	if (status.backendState !== RUNNING_STATE) {
+		throw new Error(
+			`Tailscale must be running before logging into the vault (state: ${status.backendState})`,
+		)
+	}
+	const suffix = status.magicDnsSuffix.toLowerCase().replace(/\.$/, '')
+	if (!status.magicDnsEnabled || !suffix) {
+		throw new Error('Tailscale MagicDNS must be enabled on this tailnet')
+	}
+	const expectedSuffix = `.${suffix}`
+	const hostLabel = hostname.endsWith(expectedSuffix)
+		? hostname.slice(0, -expectedSuffix.length)
+		: ''
+	if (!hostLabel || hostLabel.includes('.')) {
+		throw new Error(
+			`${VAULT_VARIABLES.url} does not belong to the connected tailnet`,
+		)
+	}
+	const matchesPeer = status.peerHostnames.some(
+		peer => peer.toLowerCase().replace(/\.$/, '') === hostname,
+	)
+	if (!matchesPeer) {
+		throw new Error(
+			`${VAULT_VARIABLES.url} is not an accessible peer on the connected tailnet`,
+		)
 	}
 }
 
