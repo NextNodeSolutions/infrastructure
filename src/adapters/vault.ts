@@ -1,24 +1,78 @@
 import { decoder } from '../domain/decode.ts'
-import { PLATFORM_SECRETS, VAULT } from '../domain/platform.ts'
+import {
+	decodeVaultConfig,
+	PLATFORM_SECRETS,
+	refuseUntrustedTailnetHost,
+	VAULT_VARIABLES,
+} from '../domain/platform.ts'
 
+import { takeOptionalVariable } from './environment.ts'
 import { maskSecret } from './github.ts'
 import { fieldsOf, isSuccess, messageOf, send } from './http.ts'
 import { identityToken } from './run-identity.ts'
+import { readTailnetStatus } from './tailscale.ts'
+import { until } from './wait.ts'
 
-import type { PlatformCredentials } from '../domain/platform.ts'
+import type {
+	CloudflareCredentials,
+	PlatformCredentials,
+	RawVaultConfig,
+	VaultConfig,
+} from '../domain/platform.ts'
+import type { Reply } from './http.ts'
 import type { RunIdentity } from './run-identity.ts'
 
 const decode = decoder(message => new Error(`The vault: ${message}`))
+// A newly connected Tailscale node can take a few seconds to become visible to peers.
+const REACH_PATIENCE = { everyMs: 2000, forMs: 60_000 }
+
+export function takeVaultConfig(): RawVaultConfig {
+	const url = takeOptionalVariable(VAULT_VARIABLES.url)
+	if (url) maskSecret(url)
+	return {
+		url,
+		identity: takeOptionalVariable(VAULT_VARIABLES.identity),
+		project: takeOptionalVariable(VAULT_VARIABLES.project),
+	}
+}
+
+async function sendLogin(
+	vault: VaultConfig,
+	runIdentityToken: string,
+): Promise<Reply> {
+	let lastFailure: unknown
+	const answered = await until(async () => {
+		try {
+			const reply = await send({
+				method: 'POST',
+				url: `${vault.api}/v1/auth/oidc-auth/login`,
+				headers: {},
+				body: { identityId: vault.identity, jwt: runIdentityToken },
+			})
+			return { reply }
+		} catch (failure: unknown) {
+			lastFailure = failure
+			return undefined
+		}
+	}, REACH_PATIENCE)
+	if (answered) return answered.reply
+	const reason =
+		lastFailure instanceof Error
+			? lastFailure.message
+			: 'the vault did not answer'
+	throw new Error(
+		`The vault could not be reached over the tailnet: ${reason}`,
+		{ cause: lastFailure },
+	)
+}
 
 // The vault admits a run by the claims of its token, never by a stored secret: the Deploy
 // workflow of this repository, on the standing pull request of an organization repository.
-async function login(runIdentityToken: string): Promise<string> {
-	const reply = await send({
-		method: 'POST',
-		url: `${VAULT.api}/v1/auth/oidc-auth/login`,
-		headers: {},
-		body: { identityId: VAULT.identity, jwt: runIdentityToken },
-	})
+async function login(
+	vault: VaultConfig,
+	runIdentityToken: string,
+): Promise<string> {
+	const reply = await sendLogin(vault, runIdentityToken)
 	if (!isSuccess(reply)) {
 		throw new Error(
 			`The vault admitted no login from this run (HTTP ${reply.status}): ${messageOf(reply)}. It admits the Deploy workflow on the standing pull request and nothing else`,
@@ -29,15 +83,19 @@ async function login(runIdentityToken: string): Promise<string> {
 	return token
 }
 
-async function readSecret(token: string, name: string): Promise<string> {
+async function readSecret(
+	vault: VaultConfig,
+	token: string,
+	name: string,
+): Promise<string> {
 	const query = new URLSearchParams({
-		projectId: VAULT.project,
-		environment: VAULT.environment,
+		projectId: vault.project,
+		environment: vault.environment,
 		secretPath: '/',
 	})
 	const reply = await send({
 		method: 'GET',
-		url: `${VAULT.api}/v4/secrets/${name}?${query.toString()}`,
+		url: `${vault.api}/v4/secrets/${encodeURIComponent(name)}?${query.toString()}`,
 		headers: { authorization: `Bearer ${token}` },
 	})
 	if (!isSuccess(reply)) {
@@ -49,15 +107,44 @@ async function readSecret(token: string, name: string): Promise<string> {
 	return decode.string(secret, 'secretValue')
 }
 
-export async function platformCredentials(
+async function openVault(
 	identity: RunIdentity,
+	raw: RawVaultConfig,
+): Promise<{ readonly vault: VaultConfig; readonly token: string }> {
+	const vault = decodeVaultConfig(raw)
+	maskSecret(vault.hostname)
+	maskSecret(vault.api)
+	refuseUntrustedTailnetHost(vault.hostname, await readTailnetStatus())
+	const token = await login(
+		vault,
+		await identityToken(identity, vault.audience),
+	)
+	return { vault, token }
+}
+
+export async function cloudflareCredentials(
+	identity: RunIdentity,
+	raw: RawVaultConfig,
+): Promise<CloudflareCredentials> {
+	const { vault, token } = await openVault(identity, raw)
+	const [cloudflareToken, cloudflareAccount] = await Promise.all([
+		readSecret(vault, token, PLATFORM_SECRETS.cloudflareToken),
+		readSecret(vault, token, PLATFORM_SECRETS.cloudflareAccount),
+	])
+	maskSecret(cloudflareToken)
+	return { cloudflareToken, cloudflareAccount }
+}
+
+export async function provisioningCredentials(
+	identity: RunIdentity,
+	raw: RawVaultConfig,
 ): Promise<PlatformCredentials> {
-	const token = await login(await identityToken(identity, VAULT.audience))
+	const { vault, token } = await openVault(identity, raw)
 	const [cloudflareToken, cloudflareAccount, statePassphrase] =
 		await Promise.all([
-			readSecret(token, PLATFORM_SECRETS.cloudflareToken),
-			readSecret(token, PLATFORM_SECRETS.cloudflareAccount),
-			readSecret(token, PLATFORM_SECRETS.statePassphrase),
+			readSecret(vault, token, PLATFORM_SECRETS.cloudflareToken),
+			readSecret(vault, token, PLATFORM_SECRETS.cloudflareAccount),
+			readSecret(vault, token, PLATFORM_SECRETS.statePassphrase),
 		])
 	maskSecret(cloudflareToken)
 	maskSecret(statePassphrase)

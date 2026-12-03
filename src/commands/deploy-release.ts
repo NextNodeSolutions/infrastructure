@@ -1,7 +1,7 @@
 import { refuseAnythingButFiles } from '../adapters/artifact-files.ts'
 import { currentRun, requiredVariable } from '../adapters/environment.ts'
 import { readPullRequestEvent } from '../adapters/event.ts'
-import { branchTip, takeGitHub } from '../adapters/github-api.ts'
+import { takeGitHub } from '../adapters/github-api.ts'
 import {
 	createDeployment,
 	reportDeployment,
@@ -10,6 +10,7 @@ import { writeSummary } from '../adapters/github.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
 import { takeRunIdentity } from '../adapters/run-identity.ts'
+import { takeVaultConfig } from '../adapters/vault.ts'
 import { installProfileOf } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderFailure, renderReleased } from '../domain/deploy-summary.ts'
@@ -17,7 +18,11 @@ import { refuseUnlessStanding } from '../domain/occasion.ts'
 import { causeOf } from '../domain/refusal.ts'
 import { runUrl } from '../domain/run.ts'
 
-import { artifactDirectory, requestedDeployable } from './deploy-job.ts'
+import {
+	artifactDirectory,
+	refuseStale,
+	requestedDeployable,
+} from './deploy-job.ts'
 import { releasePackage } from './release-package.ts'
 import { committedSubject } from './release-subject.ts'
 import { releaseWorker } from './release-worker.ts'
@@ -25,6 +30,7 @@ import { releaseWorker } from './release-worker.ts'
 import type { GitHub } from '../adapters/github-api.ts'
 import type { DeploymentStatus } from '../adapters/github-deployments.ts'
 import type { Released } from '../domain/deploy-summary.ts'
+import type { ReleaseTarget } from './deploy-job.ts'
 
 // The job that holds the credentials. It runs nothing of the project and checks out
 // nothing of it: it takes the directory it is asked to release as a request, reads that
@@ -35,6 +41,7 @@ export async function deployRelease(): Promise<void> {
 	const event = readPullRequestEvent()
 	const api = takeGitHub(event)
 	const identity = takeRunIdentity()
+	const vault = takeVaultConfig()
 	refuseUnlessStanding(event)
 	const requested = requestedDeployable()
 	const root = programRoot()
@@ -48,7 +55,7 @@ export async function deployRelease(): Promise<void> {
 	const { name } = subject.deployable
 	const artifact = artifactDirectory(workspace)
 	refuseAnythingButFiles(artifact)
-	const context = { event, root, artifact, identity }
+	const context = { event, root, artifact, identity, vault }
 	const { declaration } = subject
 	await recorded(api, { name, commit: event.headSha }, () =>
 		declaration.kind === 'package'
@@ -57,30 +64,13 @@ export async function deployRelease(): Promise<void> {
 	)
 }
 
-type Recorded = {
-	readonly name: string
-	readonly commit: string
-}
-
 type Outcome = Pick<DeploymentStatus, 'state' | 'description' | 'url'>
-
-async function refuseStale(
-	api: GitHub,
-	{ name, commit }: Recorded,
-	branch: string,
-): Promise<void> {
-	const { commit: current } = await branchTip(api, branch)
-	if (current === commit) return
-	const cause = `${name}: this run holds ${short(commit)}, but ${branch} now holds ${short(current)}. Run the latest deployment instead; this run releases nothing`
-	writeSummary(renderFailure('release', name, cause))
-	throw new Error(cause)
-}
 
 // GitHub keeps the record: the environment named after the deployable shows what serves,
 // and its last success is the commit the next run compares with.
 async function recorded(
 	api: GitHub,
-	{ name, commit }: Recorded,
+	{ name, commit }: ReleaseTarget,
 	release: () => Promise<Released>,
 ): Promise<void> {
 	const logUrl = runUrl(currentRun())

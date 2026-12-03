@@ -6,7 +6,10 @@ import { inGroup } from '../adapters/github.ts'
 import { waitUntilHealthy } from '../adapters/health.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
 import { converge } from '../adapters/pulumi.ts'
-import { platformCredentials } from '../adapters/vault.ts'
+import {
+	cloudflareCredentials,
+	provisioningCredentials,
+} from '../adapters/vault.ts'
 import { prepareWrangler, readUpload } from '../adapters/wrangler.ts'
 import { applyMigrations, upload } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
@@ -20,7 +23,10 @@ import type { StateBackend } from '../adapters/cloudflare.ts'
 import type { Uploaded } from '../adapters/wrangler.ts'
 import type { WorkerDeclaration } from '../domain/declaration.ts'
 import type { Fact, Released } from '../domain/deploy-summary.ts'
-import type { PlatformCredentials } from '../domain/platform.ts'
+import type {
+	CloudflareCredentials,
+	PlatformCredentials,
+} from '../domain/platform.ts'
 import type { Provisioned, ResourcePlan } from '../domain/resources.ts'
 import type { Subject } from '../domain/subject.ts'
 import type { Release } from '../domain/wrangler-config.ts'
@@ -34,14 +40,46 @@ type Stack = {
 
 const WORKERS_DEV = /^https:\/\/\S+\.workers\.dev$/
 
+type WorkerCredentials =
+	| {
+			readonly kind: 'cloudflare'
+			readonly credentials: CloudflareCredentials
+	  }
+	| {
+			readonly kind: 'provisioning'
+			readonly credentials: PlatformCredentials
+	  }
+
+async function readWorkerCredentials(
+	plan: ResourcePlan,
+	context: ReleaseContext,
+): Promise<WorkerCredentials> {
+	if (!hasResources(plan)) {
+		return {
+			kind: 'cloudflare',
+			credentials: await cloudflareCredentials(
+				context.identity,
+				context.vault,
+			),
+		}
+	}
+	return {
+		kind: 'provisioning',
+		credentials: await provisioningCredentials(
+			context.identity,
+			context.vault,
+		),
+	}
+}
+
 export async function releaseWorker(
 	subject: Subject,
 	declaration: WorkerDeclaration,
 	context: ReleaseContext,
 ): Promise<Released> {
 	const { deployable, resources: plan } = subject
-	const credentials = await platformCredentials(context.identity)
-	const account = accountOf(credentials)
+	const fetched = await readWorkerCredentials(plan, context)
+	const account = accountOf(fetched.credentials)
 	const { tags, backend } = await claimWorker(account, {
 		repository: context.event.repository,
 		repositoryId: context.event.repositoryId,
@@ -52,7 +90,7 @@ export async function releaseWorker(
 	const provisioned = await provision(
 		{ project: context.event.repository, stack: deployable.name, backend },
 		plan,
-		{ credentials, account },
+		{ fetched, account },
 	)
 	const uploaded = await uploadRelease(
 		{
@@ -82,7 +120,7 @@ export async function releaseWorker(
 }
 
 type Platform = {
-	readonly credentials: PlatformCredentials
+	readonly fetched: WorkerCredentials
 	readonly account: Account
 }
 
@@ -90,15 +128,15 @@ type Platform = {
 async function provision(
 	stack: Stack,
 	plan: ResourcePlan,
-	{ credentials, account }: Platform,
+	{ fetched, account }: Platform,
 ): Promise<Provisioned> {
-	if (!hasResources(plan)) return NOTHING_PROVISIONED
+	if (fetched.kind !== 'provisioning') return NOTHING_PROVISIONED
 	return inGroup('Provision the databases and buckets', async () =>
 		converge({
 			...stack,
 			plan,
 			retained: await retainedStores(account, plan),
-			credentials,
+			credentials: fetched.credentials,
 			workDirectory: scratchDirectory('pulumi'),
 		}),
 	)

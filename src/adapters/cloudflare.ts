@@ -5,7 +5,7 @@ import { STATE_BUCKET } from '../domain/platform.ts'
 import { ask, decode, refused, resultOf, resultsOf } from './cloudflare-api.ts'
 import { hasBucket } from './cloudflare-stores.ts'
 import { maskSecret } from './github.ts'
-import { fieldsOf, isSuccess, NOT_FOUND } from './http.ts'
+import { fieldsOf, isSuccess, NOT_FOUND, UNAUTHORIZED } from './http.ts'
 
 import type { Fields } from '../domain/decode.ts'
 import type { Zone } from '../domain/hostname.ts'
@@ -135,15 +135,28 @@ async function ensureStateBucket(account: Account): Promise<void> {
 	throw refused(created, `create the bucket ${STATE_BUCKET}`)
 }
 
+// User tokens verify at /user/tokens/verify; account-owned tokens return 401 there and
+// verify under /accounts/<id>/tokens/verify instead.
+async function verifyToken(account: Account): Promise<Fields> {
+	const userReply = await ask(account, 'GET', '/user/tokens/verify')
+	if (isSuccess(userReply)) {
+		return resultOf(userReply, 'verify its own token', 'the token')
+	}
+	if (userReply.status !== UNAUTHORIZED) {
+		throw refused(userReply, 'verify its own token')
+	}
+	return resultOf(
+		await ask(account, 'GET', `/accounts/${account.id}/tokens/verify`),
+		'verify its own token',
+		'the token',
+	)
+}
+
 // The state lives in an R2 bucket behind Pulumi's S3 backend. R2's S3 API takes the API
 // token itself as a key pair: its id as the access key, its SHA-256 as the secret key.
 export async function stateBackend(account: Account): Promise<StateBackend> {
 	await ensureStateBucket(account)
-	const token = resultOf(
-		await ask(account, 'GET', '/user/tokens/verify'),
-		'verify its own token',
-		'the token',
-	)
+	const token = await verifyToken(account)
 	const secretKey = createHash('sha256').update(account.token).digest('hex')
 	maskSecret(secretKey)
 	const endpoint = `${account.id}.r2.cloudflarestorage.com`

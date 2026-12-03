@@ -124,7 +124,23 @@ jobs:
               with:
                   name: ${{ matrix.name }}
                   path: ${{ env.ARTIFACT }}
+            - id: verify
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  DEPLOYABLE: ${{ toJSON(matrix) }}
+              run: node "$PROGRAM/src/cli.ts" deploy-verify
+            - if: steps.verify.outputs.vault == 'true'
+              uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+              with:
+                  oauth-client-id: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_CLIENT_ID }}
+                  audience: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_AUDIENCE }}
+                  tags: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_TAGS }}
+                  use-cache: 'false'
             - env:
                   GITHUB_TOKEN: ${{ github.token }}
                   DEPLOYABLE: ${{ toJSON(matrix) }}
+                  PROGRAM: ${{ steps.verify.outputs.program }}
+                  NEXTNODE_DEPLOY_INFISICAL_URL: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL }}
+                  NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID }}
+                  NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID }}
               run: node "$PROGRAM/src/cli.ts" deploy-release

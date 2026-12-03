@@ -32,10 +32,12 @@ function contentOf({ headers, body }: Request): Content {
 	}
 }
 
+// Requests carry bearer tokens or OIDC assertions and never follow HTTP redirects.
 export async function send(request: Request): Promise<Reply> {
 	const response = await fetch(request.url, {
 		...contentOf(request),
 		method: request.method,
+		redirect: 'manual',
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 	})
 	return { status: response.status, text: await response.text() }
