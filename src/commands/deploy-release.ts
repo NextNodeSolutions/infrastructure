@@ -13,7 +13,7 @@ import { takeRunIdentity } from '../adapters/run-identity.ts'
 import { takeVaultConfig } from '../adapters/vault.ts'
 import { installProfileOf } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
-import { renderFailure, renderReleased } from '../domain/deploy-summary.ts'
+import { renderJobFailure, renderReleased } from '../domain/deploy-summary.ts'
 import { refuseUnlessStanding } from '../domain/occasion.ts'
 import { causeOf } from '../domain/refusal.ts'
 import { runUrl } from '../domain/run.ts'
@@ -98,7 +98,7 @@ async function recorded(
 	} catch (failure: unknown) {
 		const cause = causeOf(failure)
 		await report({ state: 'failure', description: cause, url: undefined })
-		writeSummary(renderFailure('release', name, cause))
+		writeSummary(renderJobFailure('release', name, failure))
 		throw failure
 	}
 }

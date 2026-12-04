@@ -58,6 +58,10 @@ export function annotateError(message: string, file?: string): void {
 	)
 }
 
+export function writeLog(line: string): void {
+	process.stdout.write(`${line.replaceAll(/[\r\n]+/g, ' ')}\n`)
+}
+
 export async function inGroup<T>(
 	title: string,
 	work: () => Promise<T>,

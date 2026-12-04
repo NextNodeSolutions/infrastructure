@@ -1,6 +1,8 @@
 import { short } from './deploy-selection.ts'
 import { markdownTable } from './markdown-table.ts'
 import { DEPLOYMENTS_BRANCH } from './occasion.ts'
+import { causeOf } from './refusal.ts'
+import { ReleaseFailure } from './release-failure.ts'
 
 import type { WorkerDeclaration } from './declaration.ts'
 import type { Standing } from './deploy-outputs.ts'
@@ -158,4 +160,19 @@ export function renderFailure(
 ): string {
 	const { outcome, next } = FAILURES[job]
 	return [`### \`${name}\` ${outcome}`, '', cause, '', next, ''].join('\n')
+}
+
+export function renderJobFailure(
+	job: FailedJob,
+	name: string,
+	failure: unknown,
+): string {
+	if (!(failure instanceof ReleaseFailure)) {
+		return renderFailure(job, name, causeOf(failure))
+	}
+	return [
+		renderFacts(`### \`${name}\` was not deployed`, failure.facts),
+		failure.next,
+		'',
+	].join('\n')
 }

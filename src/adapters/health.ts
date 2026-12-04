@@ -1,20 +1,40 @@
-import { until } from './wait.ts'
+import { setTimeout as pause } from 'node:timers/promises'
+
+import { MS_PER_SECOND } from '../domain/release-policy.ts'
+
+import type { HealthResult } from '../domain/release-policy.ts'
 
 const REQUEST_TIMEOUT_MS = 10_000
-const MS_PER_SECOND = 1000
+const MIN_PROBE_TIMEOUT_MS = 1000
+const DEFAULT_POLL_EVERY_MS = 3000
 const FIRST_CLIENT_ERROR = 400
-// A hostname attached for the first time waits for its certificate.
-const PATIENCE = { everyMs: 5000, forMs: 180_000 }
+
+export type HealthCheckOptions = {
+	readonly budgetMs: number
+	readonly confirmations: number
+	readonly everyMs?: number
+}
 
 type Answered = { readonly status: number }
 type Answer = Answered | { readonly failure: string }
 
-async function ask(url: string): Promise<Answer> {
+type PollState = {
+	readonly url: string
+	readonly deadline: number
+	readonly everyMs: number
+	readonly confirmations: number
+	readonly consecutive: number
+	readonly lastAnswer: Answer | undefined
+}
+
+async function ask(url: string, timeoutMs: number): Promise<Answer> {
 	try {
 		const response = await fetch(url, {
+			headers: { 'cache-control': 'no-cache' },
 			redirect: 'manual',
-			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			signal: AbortSignal.timeout(timeoutMs),
 		})
+		await response.body?.cancel()
 		return { status: response.status }
 	} catch (failure: unknown) {
 		return {
@@ -34,18 +54,62 @@ function describe(answer: Answer | undefined): string {
 	return 'status' in answer ? `HTTP ${answer.status}` : answer.failure
 }
 
-// A deployment is done when what was deployed answers: any answer below 400 counts, a
-// redirect included. It is asked after the upload, so a failure here leaves the new
-// version serving.
-export async function waitUntilHealthy(url: string): Promise<number> {
-	const answers: Answer[] = []
-	const healthy = await until(async () => {
-		const answer = await ask(url)
-		answers.push(answer)
-		return healthyOf(answer)
-	}, PATIENCE)
-	if (healthy) return healthy.status
-	throw new Error(
-		`${url} did not answer below ${FIRST_CLIENT_ERROR} within ${PATIENCE.forMs / MS_PER_SECOND} seconds: last answer ${describe(answers.at(-1))}. The new version is uploaded and serves: merge a fix, or roll back to the previous version in Cloudflare`,
+function nextDelayMs(remainingMs: number, everyMs: number): number {
+	return Math.min(everyMs, Math.max(0, remainingMs - MIN_PROBE_TIMEOUT_MS))
+}
+
+function probeTimeoutMs(remainingMs: number): number {
+	return Math.min(
+		REQUEST_TIMEOUT_MS,
+		Math.max(MIN_PROBE_TIMEOUT_MS, remainingMs),
+	)
+}
+
+async function pollHealth(
+	state: PollState,
+	budgetMs: number,
+): Promise<HealthResult> {
+	const answer = await ask(
+		state.url,
+		probeTimeoutMs(state.deadline - Date.now()),
+	)
+	const healthy = healthyOf(answer)
+	const consecutive = healthy ? state.consecutive + 1 : 0
+	if (healthy && consecutive >= state.confirmations) {
+		return { ok: true, status: healthy.status }
+	}
+	const remainingMs = state.deadline - Date.now()
+	if (remainingMs < MIN_PROBE_TIMEOUT_MS) {
+		return {
+			ok: false,
+			failure: {
+				url: state.url,
+				budgetSeconds: Math.round(budgetMs / MS_PER_SECOND),
+				lastAnswer: describe(answer),
+			},
+		}
+	}
+	const delayMs = nextDelayMs(remainingMs, state.everyMs)
+	if (delayMs > 0) await pause(delayMs)
+	return pollHealth({ ...state, consecutive, lastAnswer: answer }, budgetMs)
+}
+
+// A deployment is healthy when its health path answers below 400 (redirects included)
+// within the configured budget. Requiring consecutive confirmations when replacing an
+// existing version avoids passing on stale edge responses during propagation.
+export function checkHealth(
+	url: string,
+	options: HealthCheckOptions,
+): Promise<HealthResult> {
+	return pollHealth(
+		{
+			url,
+			deadline: Date.now() + options.budgetMs,
+			everyMs: options.everyMs ?? DEFAULT_POLL_EVERY_MS,
+			confirmations: options.confirmations,
+			consecutive: 0,
+			lastAnswer: undefined,
+		},
+		options.budgetMs,
 	)
 }
