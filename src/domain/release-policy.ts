@@ -61,7 +61,7 @@ export type RollbackOutcome =
 			readonly kind: 'restore-unverified'
 			readonly previous: ServingRevision
 			readonly attempted: AttemptedRelease
-			readonly restored: ServingRevision
+			readonly restoredId: string
 			readonly observed: ServingRevision | undefined
 			readonly healthFailure: HealthFailure
 	  }
