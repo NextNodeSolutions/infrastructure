@@ -123,7 +123,7 @@ A project repository holds no `.github/workflows/` files. Onboarding takes two s
 ### Organization
 
 1. Confirm the one-time organization prerequisites (the three rulesets and, for Worker releases, the `NEXTNODE_DEPLOY_*` organization variables and secret) in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
-2. Add the repository to the include list of the rulesets it needs: `Checks` for pull request verification, and both `Deploy plan` and `Deploy` (which also locks `deployments`) for any repository that deploys Workers or publishes npm packages.
+2. Add the repository to the include list of the rulesets it needs: `Checks` for pull request verification, and both `Deploy plan` and `Deploy` (which also locks `deployments`) for any repository that deploys Workers or publishes npm packages. For Worker repositories, also grant repository access to the `NEXTNODE_DEPLOY_*` organization variables and secret when scoped to selected repositories.
 3. Open a pull request into the default branch as a person: `Deploy plan` opens the standing pull request (`main` into `deployments`), whose first run waits for one maintainer approval.
 
 ## Where to look
