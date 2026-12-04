@@ -147,13 +147,15 @@ export async function currentWorkerDeployment(
 }
 
 // Restores the exact captured version(s) and split without `force`, preserving
-// Cloudflare's safeguard against restoring across changed secrets.
+// Cloudflare's safeguard against restoring across changed secrets. Returns the
+// created deployment ID; the caller reads back the active deployment via GET to
+// verify both the ID and full traffic distribution.
 export async function restoreWorkerDeployment(
 	account: Account,
 	worker: string,
 	target: ServingRevision,
 	message: string,
-): Promise<ServingRevision> {
+): Promise<string> {
 	const reply = await ask(account, 'POST', deploymentsOf(account, worker), {
 		strategy: PERCENTAGE_STRATEGY,
 		versions: target.distribution.map(({ version, percentage }) => ({
@@ -164,13 +166,12 @@ export async function restoreWorkerDeployment(
 			'workers/message': message,
 		},
 	})
-	return decodeDeployment(
-		resultOf(
-			reply,
-			`restore the deployment of ${worker}`,
-			'the deployment',
-		),
+	const created = resultOf(
+		reply,
+		`restore the deployment of ${worker}`,
+		'the deployment',
 	)
+	return decode.string(created, 'id')
 }
 
 function pageCountOf(reply: Reply): number {

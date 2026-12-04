@@ -31,7 +31,7 @@ export type ReleaseTarget = {
 	readonly restore: (
 		previous: ServingRevision,
 		reason: string,
-	) => Promise<ServingRevision>
+	) => Promise<string>
 }
 
 export type HealthProbe = (

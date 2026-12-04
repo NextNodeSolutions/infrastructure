@@ -98,13 +98,13 @@ async function confirmFailedRevisionServes(
 
 async function verifyRestoredRevision(
 	context: VerifiedRollbackContext,
-	restored: ServingRevision,
+	restoredId: string,
 ): Promise<ServingRevision> {
 	let verified: ServingRevision | undefined
 	try {
 		verified = await context.target.currentServing()
 	} catch (error: unknown) {
-		const restoreError = `created rollback deployment ${restored.id}, but verification read failed: ${causeOf(error)}`
+		const restoreError = `created rollback deployment ${restoredId}, but verification read failed: ${causeOf(error)}`
 		writeLog(restoreError)
 		throw releaseFailure({
 			kind: 'restore-failed',
@@ -121,14 +121,14 @@ async function verifyRestoredRevision(
 	)
 	if (
 		!verified ||
-		verified.id !== restored.id ||
+		verified.id !== restoredId ||
 		!sameDistribution(verified.distribution, context.previous.distribution)
 	) {
 		throw releaseFailure({
 			kind: 'restore-unverified',
 			previous: context.previous,
 			attempted: context.attempted,
-			restored,
+			restoredId,
 			observed: verified,
 			healthFailure: context.healthFailure,
 		})
@@ -144,9 +144,9 @@ async function restoreAndVerifyActive(
 	writeLog(
 		`Confirmed failed version ${deployed.version} is serving (${attempted.deploymentId}); restoring ${formatDistributionPlain(previous.distribution)} from ${previous.id}`,
 	)
-	let restored: ServingRevision
+	let restoredId: string
 	try {
-		restored = await target.restore(
+		restoredId = await target.restore(
 			previous,
 			rollbackMessage(commit, deployed.version),
 		)
@@ -161,8 +161,8 @@ async function restoreAndVerifyActive(
 			restoreError,
 		})
 	}
-	writeLog(`Created rollback deployment: ${formatRevisionPlain(restored)}`)
-	return verifyRestoredRevision(context, restored)
+	writeLog(`Created rollback deployment: ${restoredId}`)
+	return verifyRestoredRevision(context, restoredId)
 }
 
 async function verifyRestoredHealth(

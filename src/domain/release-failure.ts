@@ -113,10 +113,10 @@ function restoreUnverifiedSpec(
 	outcome: Extract<RollbackOutcome, { kind: 'restore-unverified' }>,
 ): FailureSpec {
 	return {
-		summary: `rollback deployment ${outcome.restored.id} could not be verified as active`,
+		summary: `rollback deployment ${outcome.restoredId} could not be verified as active`,
 		extraFacts: [
 			['Previous deployment', formatRevision(outcome.previous)],
-			['Restored deployment', formatRevision(outcome.restored)],
+			['Requested rollback deployment', `\`${outcome.restoredId}\``],
 			observedFact(outcome.observed),
 			[
 				'Rollback',
