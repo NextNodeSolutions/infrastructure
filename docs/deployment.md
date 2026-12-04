@@ -22,6 +22,14 @@ The alternative is one caller workflow per repository that listens to pushes. It
 
 Nobody creates the standing pull request by hand. The `Deploy plan` workflow runs on every pull request into the default branch. Its second job creates `deployments` one commit behind the default branch and opens the standing pull request, when either is missing and a person opened the pull request from a branch of the repository. A ruleset forbids any update, deletion or forced push of `deployments`, so the standing pull request can never merge and its base never changes.
 
+### Pull request life cycle
+
+| Pull request                               | Workflows that run                    | What happens                                                                                                                                                                                                                                                         |
+| ------------------------------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Normal PR (`<branch>` into default branch) | `Checks`, `Deploy plan`               | `Checks` verifies changed packages and cancels on a new push. `Deploy plan` reports what a merge would deploy and, on a person-opened same-repository PR when missing, opens the standing pull request. Neither workflow deploys or requests OIDC/vault credentials. |
+| Merge into default branch                  | `Deploy` on the standing pull request | Moving the default branch updates the head of the standing pull request (`main` into `deployments`), queuing `Deploy` (never cancelled mid-flight) to build and release changed deployables.                                                                         |
+| Any other PR into `deployments`            | `Deploy`                              | Discover fails immediately and instructs to close it. Nothing builds, deploys, or merges.                                                                                                                                                                            |
+
 Runs of one repository queue behind each other and a run that started is never cancelled, because half a deployment is worse than a late one. A run still waiting can be replaced by a newer one, which loses nothing: a run deploys everything since the last deployment that succeeded.
 
 | Situation                                                               | What happens                                                                                                                                                                                                                                 |
@@ -223,14 +231,47 @@ Every failed state leaves the baseline where it was. Merging a fix, or re-runnin
 
 Migrations are applied before the code that needs them, so a migration must also suit the version that still serves while the upload runs, after a failed upload, and after an automatic rollback.
 
-### What a run says
+#### Handling failed health and rollback vs release failure
+
+Distinguish three cases from the Release job summary before acting (the exact rollback outcomes and messages live in [src/domain/release-failure.ts](../src/domain/release-failure.ts) and [src/commands/release-rollback.ts](../src/commands/release-rollback.ts)):
+
+- **Release failed before traffic moved** (preflight refusal, Tailscale/vault error, ownership or hostname refusal, Pulumi provisioning error, migration error, upload error, or npm/Sigstore failure): the previous Worker version still serves (or nothing was published to npm). Fix the reported cause or re-run the failed jobs when the cause was transient; created stores and migrations already applied remain in place.
+- **Health failed with verified automatic rollback**: Cloudflare is already back on the previous version(s) and traffic distribution and answered healthy, while the GitHub Deploy run and deployment status stay `failure` so the last successful deployment remains the baseline. Do not re-run the broken commit; fix the code or health endpoint and merge a fix.
+- **Health failed without verified rollback** (first deployment with no previous version, concurrent drift, or a restore or post-rollback health failure): live traffic may still be unhealthy or changed outside this run. Read the attempted, previous, observed, and restored version and deployment IDs in the Release job summary and inspect Cloudflare (and any applied D1 migrations, which are never reverted automatically) before merging a fix.
+
+### Reading evidence
 
 Each job writes a summary. Discover lists every deployable with whether it deploys and why, and names the revision of the program that decided. A release that succeeded gives the address, the commit, the version, the deployment identifier, the previous deployment and what answered the health path, or the package, its page and its provenance. A release that failed gives the cause, both attempted and previous/restored versions and deployment identifiers when a health check triggered rollback, and the next action. GitHub's environment of each deployable shows what serves, with a link to the address and to the run.
 
+When inspecting runs from the CLI with `gh`, note that `gh run view <run-id>` returns HTTP 404 on ruleset-required workflows because the workflow definition lives in this repository rather than the target repository. Query the REST endpoints directly instead:
+
+```sh
+# List workflow runs on a target repository
+gh api /repos/<owner>/<repo>/actions/runs --jq '.workflow_runs[] | {id, name, path, status, conclusion, event}'
+
+# Inspect jobs and step conclusions for a run
+gh api /repos/<owner>/<repo>/actions/runs/<run-id>/jobs --jq '.jobs[] | {id, name, status, conclusion}'
+
+# Read a job log (add --allow-escape-sequences if gh blocks ANSI output)
+gh api /repos/<owner>/<repo>/actions/jobs/<job-id>/logs
+
+# Read GitHub deployment records and statuses per deployable environment
+gh api /repos/<owner>/<repo>/deployments --jq '.[] | {id, environment, sha, created_at}'
+gh api /repos/<owner>/<repo>/deployments/<deployment-id>/statuses --jq '.[] | {state, description, environment_url, log_url}'
+```
+
 ## Setting up a repository
 
+### Organization prerequisites (once per organization)
+
+1. Three active organization rulesets pointing at this repository's workflows on `main`: `Checks` on pull requests, `Deploy plan` on pull requests, and `Deploy` on `deployments` (with updates, deletions, and force-pushes blocked on `deployments`).
+2. For Worker releases, organization-level configuration consumed by [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) and validated by [src/domain/platform.ts](../src/domain/platform.ts): organization variables `NEXTNODE_DEPLOY_TAILSCALE_CLIENT_ID`, `NEXTNODE_DEPLOY_TAILSCALE_AUDIENCE`, `NEXTNODE_DEPLOY_TAILSCALE_TAGS`, `NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID`, and `NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID`, plus organization secret `NEXTNODE_DEPLOY_INFISICAL_URL` (private tailnet MagicDNS HTTPS endpoint).
+3. OIDC admission on both Tailscale Workload Identity Federation and the self-hosted Infisical identity scoped to the organization, pull request event, standing pull request branches (`main` into `deployments`), and `.github/workflows/deploy.yml` on `main`.
+
+### Per repository
+
 1. The repository's root `package.json` declares what the checks already need, and each deployable has its `nextnode.toml`.
-2. An organization administrator adds the repository to the include list of the ruleset that requires `Deploy plan` on pull requests and of the ruleset that requires `Deploy` on `deployments` and locks that branch. A repository that only publishes packages needs both as well: a publication is a release.
+2. An organization administrator adds the repository to the include list of the `Checks` ruleset and, for any repository that deploys Workers or publishes npm packages, both the `Deploy plan` ruleset and the `Deploy` ruleset (which locks `deployments`). A repository that only publishes packages needs both deploy rulesets as well: a publication is a release.
 3. The next pull request into the default branch that a person opens creates `deployments` and the standing pull request. Its first run waits for one approval.
 4. A repository that deploys a Worker has a default branch named `main` and the token subject format with immutable ids, which GitHub gives every repository created recently and which an older one opts into in its settings. The vault admits on both.
 5. A package needs its trusted publisher before the first release that publishes it, and the registry attaches one only to a package that exists and only after a person approves with two-factor authentication. A person with publishing rights on the scope sets it up once per package, from a checkout of this repository with its dependencies installed, in a terminal: `pnpm setup-npm <checkout of the repository>`, on the branch that declares the version to publish. See [Setting up npm](#setting-up-npm). The package's `repository` field names the repository, which the registry checks against the provenance.

@@ -16,6 +16,16 @@ One file is one deployable: a Worker or a package. A single-package repository d
 
 The file is the only thing a project adds. The repository's root `package.json` already carries what the checks need, and the `package.json` beside each file gives the deployable its name, its `build` script and, for a package, its version.
 
+## Supported surface
+
+The strict decoder in [src/domain/declaration.ts](../src/domain/declaration.ts), [src/domain/nextnode-toml.ts](../src/domain/nextnode-toml.ts) and [src/domain/nextnode-worker.ts](../src/domain/nextnode-worker.ts) is the source of truth for what the platform accepts:
+
+| Dimension         | Supported                                                                                                                                                                                         | Refused or out of scope                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Environments      | Production only (`[environments.production]`). Local development runs Wrangler directly against `nextnode.toml` (`wrangler dev --config nextnode.toml`, `wrangler types --config nextnode.toml`). | Any other `[environments.<name>]` key (such as `dev`, `preview`, or `staging`); CI preview deployments.                   |
+| Cloudflare Worker | Code, static assets, or both, with D1, R2, plain `[vars]`, a production domain, and a health path (exact keys below).                                                                             | Other Cloudflare bindings, secrets, explicit Worker/account/DB/bucket names or IDs, bindings on a static-only Worker.     |
+| npm package       | Public packages (`[package]` with `access = "public"`) via npm Trusted Publishing (OIDC); Sigstore provenance on public repositories, omitted on private or internal ones.                        | Restricted/private npm packages, Worker keys in the same file, `publishConfig` in the packed manifest, stored npm tokens. |
+
 ## A Worker
 
 ```toml
@@ -79,8 +89,13 @@ A file with `[package]` publishes the package of the `package.json` beside it an
 
 Names are lowercase and bounded in length, and a name that does not fit is refused with the thing to rename. Two packages whose names differ only by scope would derive one name, so the second is refused. Production keeps the bare name. An environment added to the platform later takes its own name as a suffix, so it renames nothing that already serves.
 
-## How a mistake is reported
+## What a project declares vs what the platform validates
 
-The file is decoded strictly: an unknown key, a missing required key or a value of the wrong shape is refused, never ignored. The refusal is an annotation on the file that names the key and says what to write. It appears on the pull request that introduces the mistake, in the Plan job, before anything is built, and again in Discover if it reaches the default branch.
+A project declares only its toolchain and scripts in `package.json` and its deployable shape in `nextnode.toml`. Every check runs against those declarations in stages before anything live is touched:
 
-Two refusals come later, from the Release job, because only the account can answer them: a hostname that already serves something else, and a Worker name that another repository holds or whose existing Worker nobody handed to this repository.
+1. **Pull request (`Checks` Discover and `Deploy plan`)**: validates `package.json` (`packageManager`, `engines.node` in [src/domain/toolchain.ts](../src/domain/toolchain.ts)) before installing, and decodes every `nextnode.toml` strictly (`src/domain/nextnode-toml.ts`): unknown keys, missing required keys, out-of-directory paths, duplicate or malformed bindings, and bindings colliding with the state bucket fail with an annotation on the file naming the key and what to write.
+2. **Build (`Deploy` Build)**: runs the package's `build` script (when declared), bundles the Worker or packs the npm tarball, and refuses symlinks or special files in assets or migrations.
+3. **Release pre-flight (`deploy-verify` in [src/commands/deploy-verify.ts](../src/commands/deploy-verify.ts))**: runs before joining the tailnet or requesting credentials. Re-verifies the standing pull request, live default-branch tip, committed `nextnode.toml` and `package.json` via GitHub's API, and plain-file artifacts.
+4. **Live release (`deploy-release`)**: checks account-side invariants that only Cloudflare or npm can answer — a hostname already serving something else, a Worker name held by another repository or not handed over with its repository tag, atomic R2 ownership claims, packed tarball `name`/`version`/layout, and the post-upload HTTP health check.
+
+To catch binding and local configuration issues before opening a pull request, run `wrangler types --config nextnode.toml` and `wrangler dev --config nextnode.toml` alongside the project's declared check scripts.
