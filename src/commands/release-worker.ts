@@ -1,9 +1,12 @@
 import { scratchDirectory } from '../adapters/artifact-files.ts'
 import { accountOf } from '../adapters/cloudflare-api.ts'
 import { retainedStores } from '../adapters/cloudflare-stores.ts'
-import { tagWorker } from '../adapters/cloudflare.ts'
+import {
+	currentWorkerDeployment,
+	restoreWorkerDeployment,
+	tagWorker,
+} from '../adapters/cloudflare.ts'
 import { inGroup } from '../adapters/github.ts'
-import { waitUntilHealthy } from '../adapters/health.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
 import { converge } from '../adapters/pulumi.ts'
 import {
@@ -17,6 +20,7 @@ import { hasResources, NOTHING_PROVISIONED } from '../domain/resources.ts'
 import { migratedDatabases, releaseConfig } from '../domain/wrangler-config.ts'
 
 import { claimWorker } from './release-claims.ts'
+import { executeDirectRelease } from './release-policy.ts'
 
 import type { Account } from '../adapters/cloudflare-api.ts'
 import type { StateBackend } from '../adapters/cloudflare.ts'
@@ -31,6 +35,7 @@ import type { Provisioned, ResourcePlan } from '../domain/resources.ts'
 import type { Subject } from '../domain/subject.ts'
 import type { Release } from '../domain/wrangler-config.ts'
 import type { ReleaseContext } from './deploy-job.ts'
+import type { ReleasedRevision, ReleaseTarget } from './release-policy.ts'
 
 type Stack = {
 	readonly backend: StateBackend
@@ -72,50 +77,87 @@ async function readWorkerCredentials(
 	}
 }
 
+type WorkerReleaseInput = {
+	readonly release: Release
+	readonly account: Account
+	readonly context: ReleaseContext
+}
+
+function cloudflareWorkerTarget(input: WorkerReleaseInput): ReleaseTarget {
+	const { release, account, context } = input
+	return {
+		currentServing: () => currentWorkerDeployment(account, release.name),
+		deploy: async () => {
+			const uploaded = await uploadRelease(release, account, context)
+			return {
+				url: addressOf(release.declaration, uploaded),
+				version: uploaded.version,
+			}
+		},
+		restore: (previous, reason) =>
+			restoreWorkerDeployment(account, release.name, previous, reason),
+	}
+}
+
+function releasedWorkerFacts(
+	released: ReleasedRevision,
+	commit: string,
+	healthPath: string,
+	plan: ResourcePlan,
+): readonly Fact[] {
+	return [
+		['Address', released.url],
+		['Commit', `\`${short(commit)}\``],
+		['Version', `\`${released.version}\``],
+		['Deployment', `\`${released.deploymentId}\``],
+		['Previous deployment', released.previousSummary],
+		['Health', `\`${healthPath}\` answered HTTP ${released.healthStatus}`],
+		...resourceFacts(plan),
+	]
+}
+
 export async function releaseWorker(
 	subject: Subject,
 	declaration: WorkerDeclaration,
 	context: ReleaseContext,
 ): Promise<Released> {
 	const { deployable, resources: plan } = subject
+	const { repository, repositoryId, headSha } = context.event
 	const fetched = await readWorkerCredentials(plan, context)
 	const account = accountOf(fetched.credentials)
-	const { tags, backend } = await claimWorker(account, {
-		repository: context.event.repository,
-		repositoryId: context.event.repositoryId,
-		deployable,
-		declaration,
-		plan,
-	})
+	const { tags, backend, isFirstHostnameAttachment } = await claimWorker(
+		account,
+		{ repository, repositoryId, deployable, declaration, plan },
+	)
 	const provisioned = await provision(
-		{ project: context.event.repository, stack: deployable.name, backend },
+		{ project: repository, stack: deployable.name, backend },
 		plan,
 		{ fetched, account },
 	)
-	const uploaded = await uploadRelease(
-		{
-			name: deployable.name,
-			declaration,
-			plan,
-			provisioned,
-			artifact: context.artifact,
-		},
-		account,
-		context,
-	)
+	const release: Release = {
+		name: deployable.name,
+		declaration,
+		plan,
+		provisioned,
+		artifact: context.artifact,
+	}
+	const released = await executeDirectRelease({
+		commit: headSha,
+		healthPath: declaration.healthPath,
+		isFirstHostnameAttachment,
+		target: cloudflareWorkerTarget({ release, account, context }),
+	})
+	// Tag after health verification so a metadata failure cannot block rollback.
 	await tagWorker(account, deployable.name, tags)
-	const url = addressOf(declaration, uploaded)
-	const status = await waitUntilHealthy(`${url}${declaration.healthPath}`)
 	return {
 		name: deployable.name,
-		url,
-		facts: [
-			['Address', url],
-			['Commit', `\`${short(context.event.headSha)}\``],
-			['Version', `\`${uploaded.version}\``],
-			['Health', `\`${declaration.healthPath}\` answered HTTP ${status}`],
-			...resourceFacts(plan),
-		],
+		url: released.url,
+		facts: releasedWorkerFacts(
+			released,
+			headSha,
+			declaration.healthPath,
+			plan,
+		),
 	}
 }
 

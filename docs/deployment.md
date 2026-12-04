@@ -120,13 +120,23 @@ sequenceDiagram
     opt the file binds databases or buckets
         R->>C: create the missing ones through Pulumi
     end
+    R->>C: capture the active deployment and traffic distribution
     opt a database declares migrations
         R->>C: apply the migrations not applied yet
     end
     R->>C: upload the bundle and the assets with a configuration the platform wrote
-    R->>C: tag the Worker with its repository
-    loop until it answers or time runs out
+    loop within 30s (or 180s on first hostname attachment)
         R->>W: request the health path
+    end
+    alt health check passed and active deployment matches upload
+        R->>C: tag the Worker with its repository
+    else health check failed and a previous deployment existed
+        R->>C: confirm the failed uploaded version is still serving
+        R->>C: restore the exact previous version(s) and distribution (without force)
+        R->>C: read back the active deployment to verify the restored revision
+        loop within 30s
+            R->>W: verify the restored revision answers the health path
+        end
     end
 ```
 
@@ -140,7 +150,9 @@ Claims remain after a failed release or a removed binding. Reassigning a name re
 
 Renaming the repository or a package renames its deployables, because every name derives from them. The next release deploys a new Worker, stack, databases and buckets beside the old ones, which keep serving and keep their data until a person deletes them. A declared domain stays reserved to the old Worker, so the release refuses it until that owner-approved operation moves it.
 
-A deployment is done when what was deployed answers. Any answer below a client error counts, a redirect included, and a hostname attached for the first time is given the time its certificate takes.
+A deployment is done when what was deployed answers. Any answer below a client error counts, a redirect included. The health check has a 30-second budget from the first probe against the live release, extended up to 180 seconds only when attaching a custom hostname for the first time so its certificate can be issued. When replacing an existing deployment, consecutive healthy probes confirm the edge is serving the new version.
+
+If the health check fails, the release policy automatically rolls back under the same workflow concurrency lock: it confirms the failed uploaded version is still actively serving, restores the exact captured previous version(s) and traffic distribution through Cloudflare's Workers Deployments API without `force`, reads back Cloudflare's active deployment to verify that revision and distribution are active, and verifies the health path responds again. The attempted release stays failed in GitHub and reports both the failed and previous/restored versions and deployment identifiers. A first deployment with no previous version, an active deployment that changed concurrently, or any restore or verification failure is reported explicitly. The previous serving version stays retained in Cloudflare, and applied database migrations are never reverted.
 
 ### Publishing a package
 
@@ -172,16 +184,19 @@ stateDiagram-v2
     state "Refused, nothing recorded" as Refused
     state "In progress" as InProgress
     state "Failed, the previous version serves" as Unchanged
-    state "Failed, the new version serves" as Unhealthy
+    state "Failed, rolled back to the previous version" as RolledBack
+    state "Failed, first deployment or rollback incomplete" as Unhealthy
     state "Succeeded, the next baseline" as Serving
     [*] --> Requested
     Requested --> Refused: another pull request, another name, a link among the files, a newer commit deployed
     Requested --> InProgress: recorded on GitHub
     InProgress --> Unchanged: refused or failed before the upload
-    InProgress --> Unhealthy: uploaded, and the health path does not answer
+    InProgress --> RolledBack: health check failed, restored and verified previous version
+    InProgress --> Unhealthy: health check failed, no previous version or rollback failed
     InProgress --> Serving: uploaded and answering
     Refused --> [*]
     Unchanged --> [*]
+    RolledBack --> [*]
     Unhealthy --> [*]
     Serving --> [*]
 ```
@@ -190,27 +205,27 @@ Every failed state leaves the baseline where it was. Merging a fix, or re-runnin
 
 ### What a failure leaves
 
-| Outcome                                                              | What is left                                                                                            | Next action                                                               |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| A `nextnode.toml` or its `package.json` is refused                   | Discover fails with an annotation on the file that names the key. Nothing is built.                     | Fix the file.                                                             |
-| A build fails                                                        | That deployable is not released. The others are.                                                        | Fix the build.                                                            |
-| The release is refused before it records anything                    | Nothing changed anywhere.                                                                               | What the message says.                                                    |
-| A run is started after another commit becomes the default branch tip | It refuses before dependency installation or credentials and records nothing. What serves is unchanged. | Nothing.                                                                  |
-| The vault refuses the login                                          | A failed deployment record. Nothing changed in Cloudflare.                                              | The run is not the `Deploy` workflow on the standing pull request.        |
-| Another repository deploys the Worker, or the hostname is taken      | A failed record. Existing Workers, DNS and data stores stay unchanged. Any new ownership claims remain. | Rename the package, or choose another domain.                             |
-| Provisioning stops midway                                            | What was created stays and the state records it. The previous version serves.                           | Re-run the failed jobs.                                                   |
-| A migration fails                                                    | The migrations applied before it stay applied. The previous code serves on that database.               | Merge a fixed migration.                                                  |
-| The upload fails                                                     | The migrations are applied. The previous version serves.                                                | Re-run the failed jobs.                                                   |
-| The health path does not answer                                      | The new version serves and is recorded as failed. Nothing rolls back by itself.                         | Merge a fix, or roll back to the previous version in Cloudflare.          |
-| Sigstore does not sign the provenance                                | Nothing is published.                                                                                   | Re-run the failed jobs.                                                   |
-| The registry refuses the provenance                                  | Nothing is published.                                                                                   | Make the package's `repository` field name the repository.                |
-| The registry trusts no publication from the run                      | Nothing is published.                                                                                   | Run `pnpm setup-npm`, as the message says. Delete an expired trust first. |
+| Outcome                                                              | What is left                                                                                                                                                                                                                                                                                                                                                              | Next action                                                                                      |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| A `nextnode.toml` or its `package.json` is refused                   | Discover fails with an annotation on the file that names the key. Nothing is built.                                                                                                                                                                                                                                                                                       | Fix the file.                                                                                    |
+| A build fails                                                        | That deployable is not released. The others are.                                                                                                                                                                                                                                                                                                                          | Fix the build.                                                                                   |
+| The release is refused before it records anything                    | Nothing changed anywhere.                                                                                                                                                                                                                                                                                                                                                 | What the message says.                                                                           |
+| A run is started after another commit becomes the default branch tip | It refuses before dependency installation or credentials and records nothing. What serves is unchanged.                                                                                                                                                                                                                                                                   | Nothing.                                                                                         |
+| The vault refuses the login                                          | A failed deployment record. Nothing changed in Cloudflare.                                                                                                                                                                                                                                                                                                                | The run is not the `Deploy` workflow on the standing pull request.                               |
+| Another repository deploys the Worker, or the hostname is taken      | A failed record. Existing Workers, DNS and data stores stay unchanged. Any new ownership claims remain.                                                                                                                                                                                                                                                                   | Rename the package, or choose another domain.                                                    |
+| Provisioning stops midway                                            | What was created stays and the state records it. The previous version serves.                                                                                                                                                                                                                                                                                             | Re-run the failed jobs.                                                                          |
+| A migration fails                                                    | The migrations applied before it stay applied. The previous code serves on that database.                                                                                                                                                                                                                                                                                 | Merge a fixed migration.                                                                         |
+| The upload fails                                                     | The migrations are applied. The previous version serves.                                                                                                                                                                                                                                                                                                                  | Re-run the failed jobs.                                                                          |
+| The health path does not answer                                      | The run is recorded as failed and reports both versions. When a previous deployment existed and the failed upload is still serving, traffic is restored to the exact previous version(s) and distribution (without `force`) and verified in Cloudflare and over HTTP. A first deployment or a restore failure is surfaced explicitly. Applied migrations remain in place. | Fix the cause and merge the fix (or inspect Cloudflare first if rollback could not be verified). |
+| Sigstore does not sign the provenance                                | Nothing is published.                                                                                                                                                                                                                                                                                                                                                     | Re-run the failed jobs.                                                                          |
+| The registry refuses the provenance                                  | Nothing is published.                                                                                                                                                                                                                                                                                                                                                     | Make the package's `repository` field name the repository.                                       |
+| The registry trusts no publication from the run                      | Nothing is published.                                                                                                                                                                                                                                                                                                                                                     | Run `pnpm setup-npm`, as the message says. Delete an expired trust first.                        |
 
-Migrations are applied before the code that needs them, so a migration must also suit the version that still serves while the upload runs, and after it if the upload fails.
+Migrations are applied before the code that needs them, so a migration must also suit the version that still serves while the upload runs, after a failed upload, and after an automatic rollback.
 
 ### What a run says
 
-Each job writes a summary. Discover lists every deployable with whether it deploys and why, and names the revision of the program that decided. A release that succeeded gives the address, the commit, the version and what answered the health path, or the package, its page and its provenance. A release that failed gives the cause and the next action. GitHub's environment of each deployable shows what serves, with a link to the address and to the run.
+Each job writes a summary. Discover lists every deployable with whether it deploys and why, and names the revision of the program that decided. A release that succeeded gives the address, the commit, the version, the deployment identifier, the previous deployment and what answered the health path, or the package, its page and its provenance. A release that failed gives the cause, both attempted and previous/restored versions and deployment identifiers when a health check triggered rollback, and the next action. GitHub's environment of each deployable shows what serves, with a link to the address and to the run.
 
 ## Setting up a repository
 
