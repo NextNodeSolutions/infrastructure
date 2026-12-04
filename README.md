@@ -110,10 +110,28 @@ domain = "api.example.com"
 
 The keys are Wrangler's own, so the file is also the Worker's local configuration. It names no Worker, no account and no database: the platform derives every name from the repository and the package. A file with a `[package]` table publishes the package beside it to npm instead. Every key is in [docs/nextnode-toml.md](docs/nextnode-toml.md).
 
-## Loading it into a repository
+## Quickstart
 
-Each organization ruleset names the repositories it applies to, and adding a repository is adding its name to an include list. The ruleset "Checks required on pull requests" asks for a `package.json` that declares the fields above. The two deploy rulesets, and the little a repository needs before its first deployment, are in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
+A project repository holds no `.github/workflows/` files. Onboarding takes two sides:
 
-## Changing it
+### Project repository
 
-The rules for a change, the local run against the canaries and the canary pull requests are in [AGENTS.md](AGENTS.md).
+1. Declare `packageManager` (`pnpm@X.Y.Z`), `engines.node` (a major Node strips types on, see [src/domain/toolchain.ts](src/domain/toolchain.ts)), and the check/build `scripts` above in the root `package.json`.
+2. To deploy, add `nextnode.toml` at the repository root (single package) or beside each deployable package's `package.json` (workspace). Production is the only CI environment; for local Worker development, run `wrangler dev --config nextnode.toml` and `wrangler types --config nextnode.toml`. Every accepted key is in [docs/nextnode-toml.md](docs/nextnode-toml.md).
+3. For an npm package, set its `repository` field and run `pnpm setup-npm <path-to-project-checkout>` from a checkout of this repository with dependencies installed before the first publishing merge. See [docs/deployment.md](docs/deployment.md#setting-up-npm).
+
+### Organization
+
+1. Confirm the one-time organization prerequisites (the three rulesets and, for Worker releases, the `NEXTNODE_DEPLOY_*` organization variables and secret) in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
+2. Add the repository to the include list of the rulesets it needs: `Checks` for pull request verification, and both `Deploy plan` and `Deploy` (which also locks `deployments`) for any repository that deploys Workers or publishes npm packages. For Worker repositories, also grant repository access to the `NEXTNODE_DEPLOY_*` organization variables and secret when scoped to selected repositories.
+3. Open a pull request into the default branch as a person: `Deploy plan` opens the standing pull request (`main` into `deployments`), whose first run waits for one maintainer approval.
+
+## Where to look
+
+| Question                                                                            | Source of truth                                                                                                                                                            |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which scripts run as checks, and how workspace selection works                      | [docs/architecture.md](docs/architecture.md), [src/domain/checks.ts](src/domain/checks.ts), [src/domain/selection.ts](src/domain/selection.ts)                             |
+| What `nextnode.toml` accepts, dev vs prod surface, and derived names                | [docs/nextnode-toml.md](docs/nextnode-toml.md), [src/domain/nextnode-toml.ts](src/domain/nextnode-toml.ts), [src/domain/nextnode-worker.ts](src/domain/nextnode-worker.ts) |
+| PR life cycle, onboarding, trust boundary, reading evidence, rollbacks and failures | [docs/deployment.md](docs/deployment.md), [src/domain/release-failure.ts](src/domain/release-failure.ts), [src/domain/platform.ts](src/domain/platform.ts)                 |
+| Workflow triggers, job permissions, and CLI entry points                            | [.github/workflows](.github/workflows), [src/cli.ts](src/cli.ts), [src/main.ts](src/main.ts)                                                                               |
+| Rules for changing this repository, local canary runs, and security probes          | [AGENTS.md](AGENTS.md)                                                                                                                                                     |
