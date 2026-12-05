@@ -18,6 +18,8 @@ export type BuildRun = RunAddress & {
 	readonly repositoryOwnerId: string
 	readonly workflowRef: string
 	readonly eventName: string
+	readonly certifiedRef: string
+	readonly certifiedSha: string
 	readonly sourceRef: string
 	readonly sourceSha: string
 	readonly runAttempt: string
@@ -53,8 +55,8 @@ function workflowOf(run: BuildRun): { path: string; ref: string } {
 	return { path: named.slice(0, at), ref: named.slice(at + 1) }
 }
 
-// Keep the signing workflow and run from GitHub's job context. The source dependency
-// describes the checkout the build used, which is the standing pull request's head.
+// npm compares the first dependency to the signing certificate's source ref and SHA.
+// The second dependency records the standing pull request head checked out by Build.
 export function provenanceStatement(
 	tarball: SignedTarball,
 	run: BuildRun,
@@ -80,6 +82,10 @@ export function provenanceStatement(
 					},
 				},
 				resolvedDependencies: [
+					{
+						uri: `git+${source}@${run.certifiedRef}`,
+						digest: { gitCommit: run.certifiedSha },
+					},
 					{
 						uri: `git+${source}@${run.sourceRef}`,
 						digest: { gitCommit: run.sourceSha },
