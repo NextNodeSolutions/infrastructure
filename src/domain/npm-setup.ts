@@ -1,6 +1,8 @@
 import { scopeRegistry } from './deploy-commands.ts'
+import { markdownTable } from './markdown-table.ts'
 import { PLACEHOLDER } from './npm-stage.ts'
-import { DEPLOY_WORKFLOW_FILE } from './platform.ts'
+import { setupInstruction } from './npm-trust.ts'
+import { DEPLOY_WORKFLOW_FILE, NPM_PACKAGE_PAGE } from './platform.ts'
 
 import type { Command } from './commands.ts'
 import type { PublishedAs } from './subject.ts'
@@ -151,6 +153,46 @@ export function setupReport(
 		new Date(now.getTime() + VALIDATION_HOURS * HOUR_MS),
 	)
 	return outcomes.map(outcome => outcomeLine(outcome, repository, deadline))
+}
+
+export type NpmSetupRow = {
+	readonly name: string
+	readonly registry: 'listed' | 'not visible'
+}
+
+export function renderNpmSetup(
+	repository: string,
+	packages: readonly NpmSetupRow[],
+): string {
+	if (!packages.length) return ''
+	const rows = packages.map(({ name, registry }) => {
+		const path = name.split('/').map(encodeURIComponent).join('/')
+		const action =
+			registry === 'listed'
+				? `[Open npm settings](<${NPM_PACKAGE_PAGE}/${path}/access>) if publisher setup is needed`
+				: 'Create the npm entry and authorize GitHub with the setup command below'
+		return [`\`${path.replace('%40', '@')}\``, action]
+	})
+	const [owner, repo] = repository.split('/')
+	const setup = setupInstruction('<checkout of this PR branch>')
+	return [
+		'### First-time npm publisher setup',
+		'',
+		...markdownTable(
+			[
+				'Package with a version to publish',
+				'Action for first-time setup',
+			],
+			rows,
+		),
+		'',
+		`If a package has no visible registry entry, ${setup}.`,
+		'',
+		`To configure an existing entry in npm settings, add a GitHub Actions trusted publisher for organization \`${owner}\`, repository \`${repo}\`, workflow \`${DEPLOY_WORKFLOW_FILE}\`, and an empty environment. Enable **Allow npm publish** and confirm with npm two-factor authentication.`,
+		'',
+		`Complete setup just before merging. npm requires a first successful publication within ${VALIDATION_HOURS} hours. The **npm publisher authorization** check on the standing deployment PR verifies GitHub's identity.`,
+		'',
+	].join('\n')
 }
 
 export const TERMINAL_REQUIRED =
