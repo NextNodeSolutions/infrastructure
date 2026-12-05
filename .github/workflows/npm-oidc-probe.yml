@@ -1,0 +1,39 @@
+name: Toolkit npm identity probe
+
+on:
+    workflow_call:
+
+permissions: {}
+
+jobs:
+    exchange:
+        name: Check npm authorization without publishing
+        runs-on: ubuntu-24.04
+        timeout-minutes: 3
+        permissions:
+            id-token: write
+        steps:
+            - run: |
+                  node --input-type=module <<'JS'
+                  const request = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL)
+                  request.searchParams.set('audience', 'npm:registry.npmjs.org')
+                  const identity = await fetch(request, {
+                    headers: { authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
+                    redirect: 'error',
+                  })
+                  if (!identity.ok) throw new Error(`GitHub identity request returned HTTP ${identity.status}`)
+                  const { value: assertion } = await identity.json()
+                  const claims = JSON.parse(Buffer.from(assertion.split('.')[1], 'base64url').toString())
+                  const claimNames = ['sub', 'repository', 'repository_id', 'workflow_ref', 'job_workflow_ref', 'environment', 'event_name', 'aud']
+                  console.log(JSON.stringify(Object.fromEntries(claimNames.map(name => [name, claims[name] ?? null]))))
+                  for (const encodedSlash of ['%2F', '%2f']) {
+                    const exchange = await fetch(`https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@nextnode-solutions${encodedSlash}canary`, {
+                      method: 'POST',
+                      headers: { authorization: `Bearer ${assertion}` },
+                      redirect: 'error',
+                    })
+                    await exchange.body?.cancel()
+                    console.log(`npm exchange (${encodedSlash}) HTTP ${exchange.status}`)
+                    if (!exchange.ok) process.exitCode = 1
+                  }
+                  JS
