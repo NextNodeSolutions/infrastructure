@@ -23,7 +23,7 @@ import {
 	setupReport,
 	TERMINAL_REQUIRED,
 } from '../domain/npm-setup.ts'
-import { NPM_SETUP, occupiedTrust, trustsDeploy } from '../domain/npm-trust.ts'
+import { NPM_SETUP, trustsDeploy } from '../domain/npm-trust.ts'
 import { publishedAs } from '../domain/subject.ts'
 
 import type { SetupOutcome } from '../domain/npm-setup.ts'
@@ -49,10 +49,7 @@ async function declaredPackages(
 
 async function isTrusted(name: string, repository: string): Promise<boolean> {
 	const publishers = await trustedPublishers(name)
-	if (publishers.some(publisher => trustsDeploy(publisher, repository)))
-		return true
-	if (publishers.length) throw new Error(occupiedTrust(name, publishers))
-	return false
+	return publishers.some(publisher => trustsDeploy(publisher, repository))
 }
 
 async function createPackage(

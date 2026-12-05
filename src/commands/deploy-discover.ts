@@ -20,29 +20,32 @@ import { DEPLOY_WORKFLOW_PATH } from '../domain/platform.ts'
 import { survey } from './deploy-survey.ts'
 
 import type { PlanRow } from '../domain/deploy-summary.ts'
+import type { Deployable } from '../domain/deployable.ts'
+
+type DeployRoute = 'ruleset' | 'ruleset with npm caller' | 'npm caller'
+
+// Why a run leaves a kind of deployable to the other run.
+const ROUTED_ELSEWHERE: Record<
+	DeployRoute,
+	Partial<Record<Deployable['kind'], string>>
+> = {
+	ruleset: {},
+	'ruleset with npm caller': {
+		package: 'publishes through the package repository workflow',
+	},
+	'npm caller': { worker: 'Workers deploy through the organization ruleset' },
+}
 
 function routeRows(
 	rows: readonly PlanRow[],
-	run: 'ruleset' | 'ruleset with npm caller' | 'npm caller',
+	route: DeployRoute,
 ): readonly PlanRow[] {
-	return rows.map(({ deployable, verdict }) => {
-		const isPackage = deployable.kind === 'package'
-		if (run === 'ruleset with npm caller' && isPackage) {
-			return {
-				deployable,
-				verdict: {
-					deploys: false,
-					reason: 'publishes through the package repository workflow',
-				},
-			}
-		}
-		if (run !== 'npm caller' || isPackage) return { deployable, verdict }
+	return rows.map(row => {
+		const reason = ROUTED_ELSEWHERE[route][row.deployable.kind]
+		if (reason === undefined) return row
 		return {
-			deployable,
-			verdict: {
-				deploys: false,
-				reason: 'Workers deploy through the organization ruleset',
-			},
+			deployable: row.deployable,
+			verdict: { deploys: false, reason },
 		}
 	})
 }
