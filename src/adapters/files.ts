@@ -10,6 +10,15 @@ export function hasFile(path: string): boolean {
 	return existsSync(path)
 }
 
+export function fileHasLine(path: string, line: string): boolean {
+	return (
+		hasFile(path) &&
+		readFileSync(path, 'utf8')
+			.split(/\r?\n/)
+			.some(fileLine => fileLine.trim() === line)
+	)
+}
+
 export function parseJson(text: string, file: string): unknown {
 	try {
 		const parsed: unknown = JSON.parse(text)

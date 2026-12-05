@@ -4,8 +4,8 @@ import { hasVersion } from '../adapters/npm.ts'
 import { listWorkspace } from '../adapters/pnpm.ts'
 import {
 	NEVER_DEPLOYED,
+	publicationVerdict,
 	verdictFor,
-	withPublication,
 } from '../domain/deploy-selection.ts'
 import { changedSince, ROOT_FILES } from '../domain/selection.ts'
 import { publishedAs } from '../domain/subject.ts'
@@ -69,13 +69,14 @@ async function verdictOf(
 	sinceDeployed: SinceDeployed,
 ): Promise<Verdict> {
 	const { deployable } = subject
-	const deployed = await lastDeployedCommit(evidence.api, deployable.name)
-	const verdict = deployed
-		? verdictFor(deployable, deployed, await sinceDeployed(deployed))
-		: NEVER_DEPLOYED
-	if (subject.declaration.kind !== 'package') return verdict
+	if (subject.declaration.kind === 'worker') {
+		const deployed = await lastDeployedCommit(evidence.api, deployable.name)
+		return deployed
+			? verdictFor(deployable, deployed, await sinceDeployed(deployed))
+			: NEVER_DEPLOYED
+	}
 	const published = publishedAs(subject)
-	return withPublication(verdict, {
+	return publicationVerdict({
 		version: published.version,
 		registry: (await hasVersion(published))
 			? 'has this version'
@@ -83,8 +84,7 @@ async function verdictOf(
 	})
 }
 
-// What each deployable does at this commit, decided against the last deployment GitHub
-// recorded for it and, for a package, against the registry.
+// Workers use the deployed commit recorded on GitHub. Packages use the registry version.
 export function planRows(
 	subjects: readonly Subject[],
 	evidence: Evidence,

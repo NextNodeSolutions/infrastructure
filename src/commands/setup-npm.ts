@@ -24,7 +24,10 @@ import {
 	TERMINAL_REQUIRED,
 } from '../domain/npm-setup.ts'
 import { NPM_SETUP, trustsDeploy } from '../domain/npm-trust.ts'
+import { DEPLOY_WORKFLOW_PATH, NPM_WORKFLOW } from '../domain/platform.ts'
 import { publishedAs } from '../domain/subject.ts'
+
+import { hasNpmCaller } from './deploy-job.ts'
 
 import type { SetupOutcome } from '../domain/npm-setup.ts'
 import type { PublishedAs } from '../domain/subject.ts'
@@ -118,8 +121,14 @@ export async function setupNpm(argument: string | undefined): Promise<void> {
 			kind: 'nothing to publish',
 			published,
 		}))
-	if (pending.length)
+	if (pending.length) {
+		if (!hasNpmCaller(project)) {
+			throw new Error(
+				`Add a call to ${NPM_WORKFLOW} in ${DEPLOY_WORKFLOW_PATH} before authorizing packages on npm`,
+			)
+		}
 		say([`npm session: ${await signedInAs()}`, APPROVAL_HINT])
+	}
 	const outcomes = [...unchanged, ...(await inOrder(pending, repository))]
 	say(setupReport(outcomes, repository, new Date()))
 }

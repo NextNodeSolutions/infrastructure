@@ -59,15 +59,11 @@ export type Publication = {
 }
 
 // A version is published once. A change that keeps the version publishes nothing.
-export function withPublication(
-	verdict: Verdict,
-	publication: Publication,
-): Verdict {
-	if (!verdict.deploys) return verdict
+export function publicationVerdict(publication: Publication): Verdict {
 	if (publication.registry === 'lacks this version') {
 		return {
 			deploys: true,
-			reason: `${verdict.reason}, version ${publication.version} is not published`,
+			reason: `version ${publication.version} is not published`,
 		}
 	}
 	return {
