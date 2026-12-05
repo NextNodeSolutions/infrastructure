@@ -9,6 +9,7 @@ import {
 } from '../domain/provenance.ts'
 
 import { currentRun, requiredVariable } from './environment.ts'
+import { readPullRequestEvent } from './event.ts'
 import { identityToken } from './run-identity.ts'
 
 import type { BuildRun } from '../domain/provenance.ts'
@@ -23,14 +24,15 @@ export type Provenance = {
 }
 
 function buildRun(): BuildRun {
+	const event = readPullRequestEvent()
 	return {
 		...currentRun(),
 		repositoryId: requiredVariable('GITHUB_REPOSITORY_ID'),
 		repositoryOwnerId: requiredVariable('GITHUB_REPOSITORY_OWNER_ID'),
 		workflowRef: requiredVariable('GITHUB_WORKFLOW_REF'),
 		eventName: requiredVariable('GITHUB_EVENT_NAME'),
-		ref: requiredVariable('GITHUB_REF'),
-		sha: requiredVariable('GITHUB_SHA'),
+		sourceRef: `refs/heads/${event.headRef}`,
+		sourceSha: event.headSha,
 		runAttempt: requiredVariable('GITHUB_RUN_ATTEMPT'),
 		runnerEnvironment: requiredVariable('RUNNER_ENVIRONMENT'),
 	}

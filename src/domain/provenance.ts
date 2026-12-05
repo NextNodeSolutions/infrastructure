@@ -12,14 +12,14 @@ const BUILD_TYPE =
 	'https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1'
 const BUILDER_PREFIX = 'https://github.com/actions/runner'
 
-// What GitHub says of the run that signs, through the job variables npm reads too.
+// GitHub's signing run and the source checked out by the Build job.
 export type BuildRun = RunAddress & {
 	readonly repositoryId: string
 	readonly repositoryOwnerId: string
 	readonly workflowRef: string
 	readonly eventName: string
-	readonly ref: string
-	readonly sha: string
+	readonly sourceRef: string
+	readonly sourceSha: string
 	readonly runAttempt: string
 	readonly runnerEnvironment: string
 }
@@ -53,9 +53,8 @@ function workflowOf(run: BuildRun): { path: string; ref: string } {
 	return { path: named.slice(0, at), ref: named.slice(at + 1) }
 }
 
-// The statement npm itself signs for a publication from GitHub Actions, from the same
-// job variables, so the registry receives the shape it receives from npm. The
-// certificate that signs it carries the same run facts, as GitHub's token states them.
+// Keep the signing workflow and run from GitHub's job context. The source dependency
+// describes the checkout the build used, which is the standing pull request's head.
 export function provenanceStatement(
 	tarball: SignedTarball,
 	run: BuildRun,
@@ -82,8 +81,8 @@ export function provenanceStatement(
 				},
 				resolvedDependencies: [
 					{
-						uri: `git+${source}@${run.ref}`,
-						digest: { gitCommit: run.sha },
+						uri: `git+${source}@${run.sourceRef}`,
+						digest: { gitCommit: run.sourceSha },
 					},
 				],
 			},
