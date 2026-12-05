@@ -31,6 +31,8 @@ function buildRun(): BuildRun {
 		repositoryOwnerId: requiredVariable('GITHUB_REPOSITORY_OWNER_ID'),
 		workflowRef: requiredVariable('GITHUB_WORKFLOW_REF'),
 		eventName: requiredVariable('GITHUB_EVENT_NAME'),
+		certifiedRef: requiredVariable('GITHUB_REF'),
+		certifiedSha: requiredVariable('GITHUB_SHA'),
 		sourceRef: `refs/heads/${event.headRef}`,
 		sourceSha: event.headSha,
 		runAttempt: requiredVariable('GITHUB_RUN_ATTEMPT'),
