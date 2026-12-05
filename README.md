@@ -1,6 +1,6 @@
 # NextNode infrastructure
 
-The checks and the deployments of every NextNode project, kept in one place. A project repository holds no workflow file: organization rulesets require the workflows of this repository on its pull requests, and GitHub runs them inside the project, against the project's own code. `Checks` verifies a pull request. `Deploy plan` says what its merge would deploy. `Deploy` deploys the default branch after the merge.
+The checks and deployments of NextNode projects run here. `Checks` verifies a pull request. `Deploy plan` says what its merge would deploy. `Deploy` deploys the default branch after the merge. A package repository can call `Deploy` from its own `deploy.yml` so npm sees the package repository's GitHub identity.
 
 The repository is two things. Workflow files that say when a run starts, which jobs exist and what each may touch. And a TypeScript program that makes every decision: what the project declares, which packages a change reaches, which command a check runs, what a merge deploys and where. Each job fetches the program at the workflow's own commit and runs it with Node, with no build. The workflows carry no list of projects, packages, checks or deployments: the program reads the repository it runs in, so the same files serve a single package, a pnpm workspace with many packages, and a repository that holds no JavaScript at all.
 

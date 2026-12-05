@@ -19,6 +19,30 @@ type ReleaseProof = {
 	readonly logUrl: string
 }
 
+function isRequiredDeployRun(run: Fields): boolean {
+	const workflowId = run.workflow_id
+	if (
+		typeof workflowId !== 'number' ||
+		run.event !== 'pull_request' ||
+		run.path !== DEPLOY_WORKFLOW_PATH
+	)
+		return false
+	const requiredWorkflow = decode
+		.string(run, 'url')
+		.replace(/\/runs\/\d+$/, `/required_workflows/${workflowId}`)
+	return run.workflow_url === requiredWorkflow
+}
+
+export async function isRequiredDeploy(
+	api: GitHub,
+	runId: string,
+): Promise<boolean> {
+	const reply = await api.get(`/actions/runs/${runId}`)
+	if (!isSuccess(reply))
+		throw refusedBy(reply, 'verify the current Deploy run')
+	return isRequiredDeployRun(fieldsOf(reply, 'current Deploy run'))
+}
+
 // Every attempt of the run: a re-run lists only its own jobs unless asked for all, and
 // the attempt that released may be an earlier one.
 async function hasSuccessfulRelease(
@@ -53,18 +77,7 @@ async function wasReleasedByPipeline(
 	if (reply.status === NOT_FOUND) return false
 	if (!isSuccess(reply)) throw refusedBy(reply, 'verify a release run')
 	const run = fieldsOf(reply, 'release run')
-	const workflowId = run.workflow_id
-	if (
-		typeof workflowId !== 'number' ||
-		run.event !== 'pull_request' ||
-		run.path !== DEPLOY_WORKFLOW_PATH ||
-		run.head_sha !== proof.commit
-	)
-		return false
-	const requiredWorkflow = decode
-		.string(run, 'url')
-		.replace(/\/runs\/\d+$/, `/required_workflows/${workflowId}`)
-	if (run.workflow_url !== requiredWorkflow) return false
+	if (run.head_sha !== proof.commit || !isRequiredDeployRun(run)) return false
 	return hasSuccessfulRelease(api, runId, proof.environment)
 }
 

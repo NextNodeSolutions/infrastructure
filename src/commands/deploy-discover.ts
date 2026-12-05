@@ -1,7 +1,11 @@
-import { requiredVariable } from '../adapters/environment.ts'
+import { join } from 'node:path'
+
+import { currentRun, requiredVariable } from '../adapters/environment.ts'
 import { readPullRequestEvent } from '../adapters/event.ts'
+import { hasFile } from '../adapters/files.ts'
 import { revisionAt } from '../adapters/git.ts'
 import { takeGitHub } from '../adapters/github-api.ts'
+import { isRequiredDeploy } from '../adapters/github-release-proof.ts'
 import { writeOutputs, writeSummary } from '../adapters/github.ts'
 import { programRoot } from '../adapters/relocation.ts'
 import { deployOutputs, NOTHING_TO_DEPLOY } from '../domain/deploy-outputs.ts'
@@ -11,8 +15,37 @@ import {
 	renderRelease,
 } from '../domain/deploy-summary.ts'
 import { occasionOf } from '../domain/occasion.ts'
+import { DEPLOY_WORKFLOW_PATH } from '../domain/platform.ts'
 
 import { survey } from './deploy-survey.ts'
+
+import type { PlanRow } from '../domain/deploy-summary.ts'
+
+function routeRows(
+	rows: readonly PlanRow[],
+	run: 'ruleset' | 'ruleset with npm caller' | 'npm caller',
+): readonly PlanRow[] {
+	return rows.map(({ deployable, verdict }) => {
+		const isPackage = deployable.kind === 'package'
+		if (run === 'ruleset with npm caller' && isPackage) {
+			return {
+				deployable,
+				verdict: {
+					deploys: false,
+					reason: 'publishes through the package repository workflow',
+				},
+			}
+		}
+		if (run !== 'npm caller' || isPackage) return { deployable, verdict }
+		return {
+			deployable,
+			verdict: {
+				deploys: false,
+				reason: 'Workers deploy through the organization ruleset',
+			},
+		}
+	})
+}
 
 function nothing(summary: string): void {
 	writeOutputs(NOTHING_TO_DEPLOY)
@@ -36,7 +69,11 @@ export async function deployDiscover(): Promise<void> {
 		nothing(NOTHING_DECLARED)
 		return
 	}
-	const { checkout, rows } = surveyed
+	const { checkout } = surveyed
+	const isRulesetRun = await isRequiredDeploy(api, currentRun().runId)
+	const hasCaller = hasFile(join(project, DEPLOY_WORKFLOW_PATH))
+	const ruleset = hasCaller ? 'ruleset with npm caller' : 'ruleset'
+	const rows = routeRows(surveyed.rows, isRulesetRun ? ruleset : 'npm caller')
 	writeOutputs(
 		deployOutputs({
 			toolchain: checkout.toolchain,

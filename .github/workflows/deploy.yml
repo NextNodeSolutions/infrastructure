@@ -3,9 +3,8 @@
 # Every decision is made by the program under src/, which each job fetches at this
 # file's own commit and runs with one line.
 #
-# It deploys the standing pull request, from the default branch into the branch that
-# never moves, and nothing else: on any other pull request the program asks for no build
-# and no release, and a release started anyway refuses.
+# It deploys the standing pull request from the default branch. A repository's npm
+# caller supplies the identity npm trusts. Worker releases require the ruleset run.
 # The jobs are split by what they hold. Discover and Build read and run the project and
 # hold a token that only reads. Release holds what can deploy, and neither checks out,
 # installs nor runs anything of the project.
@@ -13,12 +12,13 @@ name: Deploy
 
 on:
     pull_request:
+    workflow_call:
 
 permissions:
     contents: read
 
 concurrency:
-    group: deploy-${{ github.repository }}-${{ github.event.number }}
+    group: deploy-${{ github.repository }}-${{ github.event.number }}-${{ github.workflow_ref }}
     cancel-in-progress: false
 
 env:
@@ -103,6 +103,7 @@ jobs:
         runs-on: ubuntu-24.04
         timeout-minutes: 30
         permissions:
+            actions: read
             contents: read
             deployments: write
             id-token: write

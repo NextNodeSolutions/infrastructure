@@ -1,7 +1,8 @@
 import { refuseAnythingButFiles } from '../adapters/artifact-files.ts'
-import { requiredVariable } from '../adapters/environment.ts'
+import { currentRun, requiredVariable } from '../adapters/environment.ts'
 import { readPullRequestEvent } from '../adapters/event.ts'
 import { takeGitHub } from '../adapters/github-api.ts'
+import { isRequiredDeploy } from '../adapters/github-release-proof.ts'
 import { writeOutputs } from '../adapters/github.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
@@ -35,6 +36,12 @@ export async function deployVerify(): Promise<void> {
 	)
 	await installDependencies(root, installProfileOf(requested.kind))
 	const subject = await committedSubject(api, event, requested)
+	if (
+		subject.declaration.kind === 'worker' &&
+		!(await isRequiredDeploy(api, currentRun().runId))
+	) {
+		throw new Error('Workers deploy through the organization ruleset')
+	}
 	refuseAnythingButFiles(artifactDirectory(workspace))
 	writeOutputs(verifyOutputs(root, subject.declaration.kind))
 }
