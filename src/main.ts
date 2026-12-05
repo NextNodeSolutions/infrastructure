@@ -1,5 +1,6 @@
 import { annotateError } from './adapters/github.ts'
 import { build } from './commands/build.ts'
+import { checkNpmPublisher } from './commands/check-npm-publisher.ts'
 import { check } from './commands/check.ts'
 import { deployAnchor } from './commands/deploy-anchor.ts'
 import { deployBuild } from './commands/deploy-build.ts'
@@ -13,6 +14,7 @@ import { causeOf, Refusal } from './domain/refusal.ts'
 const COMMANDS: Record<string, () => Promise<void>> = {
 	discover,
 	check,
+	'check-npm-publisher': checkNpmPublisher,
 	build,
 	'deploy-plan': deployPlan,
 	'deploy-anchor': deployAnchor,

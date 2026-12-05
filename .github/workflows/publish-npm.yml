@@ -28,6 +28,7 @@ jobs:
         outputs:
             node: ${{ steps.discover.outputs.node }}
             builds: ${{ steps.discover.outputs.builds }}
+            packages: ${{ steps.discover.outputs.packages }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -48,6 +49,30 @@ jobs:
               env:
                   GITHUB_TOKEN: ${{ github.token }}
               run: node "$PROGRAM/src/cli.ts" deploy-discover
+
+    npm-publisher:
+        name: npm publisher authorization
+        needs: discover
+        if: needs.discover.outputs.packages != '' && needs.discover.outputs.packages != '[]'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            id-token: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  repository: ${{ job.workflow_repository }}
+                  ref: ${{ job.workflow_sha }}
+                  path: ${{ env.PROGRAM }}
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: ${{ env.PROGRAM }}/.node-version
+                  package-manager-cache: false
+            - env:
+                  NPM_PACKAGES: ${{ needs.discover.outputs.packages }}
+              run: node "$PROGRAM/src/cli.ts" check-npm-publisher
 
     build:
         name: Build ${{ matrix.name }}
