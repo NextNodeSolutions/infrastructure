@@ -72,10 +72,14 @@ export async function deployDiscover(): Promise<void> {
 	const ruleset = hasNpmCaller(checkout.project)
 		? 'ruleset with npm caller'
 		: 'ruleset'
-	const rows = routeRows(
-		surveyed.rows,
-		isNpmWorkflow() ? 'npm caller' : ruleset,
-	)
+	const npmWorkflow = isNpmWorkflow()
+	const rows = routeRows(surveyed.rows, npmWorkflow ? 'npm caller' : ruleset)
+	if (npmWorkflow) {
+		const packages = rows
+			.filter(row => row.deployable.kind === 'package')
+			.map(row => row.deployable.package)
+		writeOutputs({ packages: JSON.stringify(packages) })
+	}
 	writeOutputs(
 		deployOutputs({
 			toolchain: checkout.toolchain,
