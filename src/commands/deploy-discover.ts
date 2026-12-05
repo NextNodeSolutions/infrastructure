@@ -12,7 +12,39 @@ import {
 } from '../domain/deploy-summary.ts'
 import { occasionOf } from '../domain/occasion.ts'
 
+import { hasNpmCaller, isNpmWorkflow } from './deploy-job.ts'
 import { survey } from './deploy-survey.ts'
+
+import type { PlanRow } from '../domain/deploy-summary.ts'
+import type { Deployable } from '../domain/deployable.ts'
+
+type DeployRoute = 'ruleset' | 'ruleset with npm caller' | 'npm caller'
+
+// Why a run leaves a kind of deployable to the other run.
+const ROUTED_ELSEWHERE: Record<
+	DeployRoute,
+	Partial<Record<Deployable['kind'], string>>
+> = {
+	ruleset: {},
+	'ruleset with npm caller': {
+		package: 'publishes through the package repository workflow',
+	},
+	'npm caller': { worker: 'Workers deploy through the organization ruleset' },
+}
+
+function routeRows(
+	rows: readonly PlanRow[],
+	route: DeployRoute,
+): readonly PlanRow[] {
+	return rows.map(row => {
+		const reason = ROUTED_ELSEWHERE[route][row.deployable.kind]
+		if (reason === undefined) return row
+		return {
+			deployable: row.deployable,
+			verdict: { deploys: false, reason },
+		}
+	})
+}
 
 function nothing(summary: string): void {
 	writeOutputs(NOTHING_TO_DEPLOY)
@@ -36,7 +68,14 @@ export async function deployDiscover(): Promise<void> {
 		nothing(NOTHING_DECLARED)
 		return
 	}
-	const { checkout, rows } = surveyed
+	const { checkout } = surveyed
+	const ruleset = hasNpmCaller(checkout.project)
+		? 'ruleset with npm caller'
+		: 'ruleset'
+	const rows = routeRows(
+		surveyed.rows,
+		isNpmWorkflow() ? 'npm caller' : ruleset,
+	)
 	writeOutputs(
 		deployOutputs({
 			toolchain: checkout.toolchain,

@@ -1,6 +1,6 @@
 # NextNode infrastructure
 
-The checks and the deployments of every NextNode project, kept in one place. A project repository holds no workflow file: organization rulesets require the workflows of this repository on its pull requests, and GitHub runs them inside the project, against the project's own code. `Checks` verifies a pull request. `Deploy plan` says what its merge would deploy. `Deploy` deploys the default branch after the merge.
+The checks and deployments of NextNode projects run here. `Checks` verifies a pull request. `Deploy plan` says what its merge would deploy. `Deploy` deploys the default branch after the merge. A package repository calls the shared `publish-npm.yml` from its own `deploy.yml` so npm sees the package repository's GitHub identity.
 
 The repository is two things. Workflow files that say when a run starts, which jobs exist and what each may touch. And a TypeScript program that makes every decision: what the project declares, which packages a change reaches, which command a check runs, what a merge deploys and where. Each job fetches the program at the workflow's own commit and runs it with Node, with no build. The workflows carry no list of projects, packages, checks or deployments: the program reads the repository it runs in, so the same files serve a single package, a pnpm workspace with many packages, and a repository that holds no JavaScript at all.
 
@@ -64,7 +64,7 @@ stateDiagram-v2
 ```
 
 1. A merge moves the head of the **standing pull request**, the one pull request each repository keeps open from its default branch into a branch that never moves. A ruleset requires `Deploy` there, so the merge starts the run.
-2. **Discover** reads each `nextnode.toml` and compares the commit with the last deployment of each deployable that succeeded. It selects what the changes since then reach, and its summary gives the reason for each.
+2. **Discover** reads each `nextnode.toml`. It checks npm for the declared package versions and compares Workers with their last successful deployment. Its summary gives the reason for each decision.
 3. **Build** installs, builds and bundles each selected deployable on its own runner, and leaves plain files.
 4. **Release** takes those files and deploys them: it creates the databases and buckets the file binds, applies the migrations, uploads the Worker, waits for it to answer, and rolls back to the previous version if health fails, or publishes the package. It is the only job that holds credentials and it runs nothing of the project.
 5. GitHub's environment of each deployable records what serves, with its address. A failure says its cause and the next action, and the next run deploys everything since the last success.

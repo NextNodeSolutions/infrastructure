@@ -15,7 +15,6 @@ const NEXT_OBJECT = /^(?=\{)/m
 const decode = decoder(message => new Error(`npm trust list: ${message}`))
 
 export type TrustedPublisher = {
-	readonly id: string
 	readonly provider: string
 	readonly repository: string | undefined
 	readonly file: string | undefined
@@ -29,7 +28,6 @@ export function setupInstruction(project: string): string {
 
 function publisherOf(fields: Fields): TrustedPublisher {
 	return {
-		id: decode.string(fields, 'id'),
 		provider: decode.string(fields, 'type'),
 		repository: decode.optionalString(fields, 'repository'),
 		file: decode.optionalString(fields, 'file'),
@@ -74,25 +72,6 @@ export function trustsDeploy(
 	)
 }
 
-function described(publisher: TrustedPublisher): string {
-	const where = [publisher.repository, publisher.file, publisher.environment]
-		.filter(Boolean)
-		.join(' ')
-	return `${publisher.provider} ${where} (id ${publisher.id})`
-}
-
-// npm keeps one trust per package, so another one is replaced only by a person who
-// decides the Deploy workflow takes over.
-export function occupiedTrust(
-	name: string,
-	publishers: readonly TrustedPublisher[],
-): string {
-	const revoke = publishers
-		.map(({ id }) => `\`npm trust revoke --id ${id} ${name}\``)
-		.join(' and ')
-	return `npm trusts ${publishers.map(described).join(', ')} to publish ${name}, and keeps one trust per package. If the Deploy workflow replaces it, run ${revoke}, then this command again`
-}
-
 export function asksForApproval(complaint: string): boolean {
 	return complaint.includes(APPROVAL_CODE)
 }
@@ -102,5 +81,5 @@ export function untrustedPackage(
 	status: number,
 	detail: string,
 ): string {
-	return `The npm registry trusts no publication of ${name} from this run (HTTP ${status}: ${detail}), so nothing was published. A person sets the package up once: ${setupInstruction('<checkout of this repository at this commit>')}. When npm already lists ${DEPLOY_WORKFLOW_FILE} of this repository as its trusted publisher, that configuration expired unused two days after it was set: delete it in the package's settings on npmjs.com, then run the command again`
+	return `npm rejected the publishing identity for ${name} (HTTP ${status}: ${detail}). Check that the run was called from this repository's ${DEPLOY_WORKFLOW_FILE} and that npm grants it direct publishing. Set up missing trust once with ${setupInstruction('<checkout of this repository at this commit>')}`
 }
