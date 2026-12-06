@@ -47,7 +47,7 @@ A change that weakens any guarantee is wrong, even if it compiles.
 
 ## Code rules
 
-- Formatting, lint rules, and TypeScript compiler options come from `@nextnode-solutions/standards`. Root config files extend its presets, and [oxlint.config.ts](oxlint.config.ts) adds the layer boundaries. Fix findings by redesign, never by disabling rules.
+- Formatting, type-aware lint rules (`oxlint --type-aware`), TypeScript compiler options, and Vitest configuration come from `@nextnode-solutions/standards`. Root config files extend its presets, and [oxlint.config.ts](oxlint.config.ts) adds the layer boundaries. Fix findings by redesign, never by disabling rules.
 - Comments state an invariant, external constraint, or workaround with its reason in one sentence. Let names carry everything else.
 - Child processes always receive argument arrays, never a shell. Commands are domain values constructed by executor-keyed tables so TypeScript enforces exhaustiveness when adding an executor.
 - Untrusted input (manifests, `nextnode.toml`, pnpm listings, env JSON, GitHub events, external API replies) is decoded at the boundary into typed values before reaching domain logic.
@@ -56,10 +56,10 @@ A change that weakens any guarantee is wrong, even if it compiles.
 
 ## Checks
 
-- Run `pnpm lint`, `pnpm format:check`, and `pnpm type-check`. Pull requests on this repository also run `.github/workflows/checks.yml`, exercising the repository's declared scripts and the platform security audit.
+- Run `pnpm lint`, `pnpm format:check`, `pnpm type-check`, and `pnpm test:unit` (Vitest domain unit tests under `tests/domain/`). Pull requests on this repository also run `.github/workflows/checks.yml`, exercising the repository's declared scripts and the platform security audit.
 - Run the program locally against representative single-package and pnpm workspace checkouts before pushing: set `GITHUB_WORKSPACE`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_EVENT_NAME`, `GITHUB_BASE_REF`, and `RUNNER_TEMP`, run from the project directory, and exercise `discover`, `check`, and `build` via `node <path-to-this-repo>/src/cli.ts <command>`. For a workspace scenario on a scratch branch, verify: changing one package selects it, changing a shared package selects it and its transitive dependents, changing a `ROOT_FILES` entry selects everything, changing only Markdown selects no packages, changing only test files selects the package without its dependents, and both repository-wide root checks and `Security audit` stay in the matrix every time.
 - Test workflow or program changes live on a canary repository before merging: point the relevant canary ruleset at your test branch, open a pull request on the canary, cite the runs in this repository's pull request, and restore the ruleset to `main` when done. Verify both single-package and workspace shapes whenever a change affects repository detection or selection.
-- Prove deploy workflow or release command changes with real canary merges (this repository has no unit test runner): verify Worker deployment, health verification, rollback behavior when touched, D1/R2 provisioning if touched, and selective workspace releases.
+- Prove deploy workflow or release command changes with real canary merges (unit tests cover pure domain logic in `src/domain/`, not live adapters or workflow wiring): verify Worker deployment, health verification, rollback behavior when touched, D1/R2 provisioning if touched, and selective workspace releases.
 - Re-run the applicable probes in [docs/deployment.md](docs/deployment.md#probes) and [docs/architecture.md](docs/architecture.md#trust-boundary) after changing any credentialed job, event decoding, audit isolation, or vault admission. Every probe is an attack that must fail.
 - Review changes by walking the trust-boundary tables in [docs/architecture.md](docs/architecture.md#trust-boundary) and [docs/deployment.md](docs/deployment.md#trust-boundary): check what new capability a job holds and what new project-controlled value reaches a process, file, or channel.
 

@@ -8,6 +8,7 @@
     "lint": "oxlint --type-aware",
     "prepare": "node .husky/install.mjs",
     "setup-npm": "node src/setup-npm.ts",
+    "test:unit": "vitest run",
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
@@ -25,7 +26,8 @@
     "oxfmt": "0.77.0",
     "oxlint": "1.92.0",
     "oxlint-tsgolint": "7.0.2009",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vitest": "4.1.12"
   },
   "optionalDependencies": {
     "@pulumi/cloudflare": "6.24.0",
