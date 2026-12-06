@@ -1,7 +1,7 @@
 import { BUILD_SCRIPT } from './checks.ts'
 
 import type { Executor } from './executor.ts'
-import type { BuildPlan, CheckEntry } from './plan.ts'
+import type { BuildPlan, ScriptCheck } from './plan.ts'
 
 export type Command = {
 	readonly program: string
@@ -14,13 +14,16 @@ export function pnpm(...args: readonly string[]): Command {
 
 export const INSTALL = pnpm('install', '--frozen-lockfile')
 
+// The audit reads the lockfile and asks the registry: it needs no install.
+export const AUDIT = pnpm('audit', '--audit-level', 'high')
+
 export function listPackages(filter: readonly string[]): Command {
 	return pnpm('-r', ...filter, 'ls', '--depth', '-1', '--json')
 }
 
 const CHECK_COMMANDS: Record<
 	Executor,
-	(entry: CheckEntry) => readonly Command[]
+	(entry: ScriptCheck) => readonly Command[]
 > = {
 	single: entry => [pnpm('run', entry.script)],
 	pnpm: entry => [
@@ -64,7 +67,7 @@ const BUILD_COMMANDS: Record<
 	],
 }
 
-export function checkCommands(entry: CheckEntry): readonly Command[] {
+export function checkCommands(entry: ScriptCheck): readonly Command[] {
 	return CHECK_COMMANDS[entry.executor](entry)
 }
 

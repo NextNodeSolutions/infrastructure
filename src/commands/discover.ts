@@ -37,22 +37,22 @@ export async function discover(): Promise<void> {
 		executor === 'single'
 			? SINGLE_PACKAGE
 			: await workspaceSelection(project)
+	const root = {
+		name: manifest.name ?? '',
+		directory: ROOT_DIRECTORY,
+		scripts: manifest.scripts,
+	}
 	const packages =
 		executor === 'single'
-			? [
-					{
-						name: manifest.name ?? '',
-						directory: ROOT_DIRECTORY,
-						scripts: manifest.scripts,
-					},
-				]
+			? [root]
 			: await workspacePackages(project, selection, toolchain.pnpmVersion)
-	const plan = planFor(packages, executor)
+	const plan = planFor(root, packages, executor)
 	writeOutputs(outputsFor(toolchain, plan))
 	writeSummary(
 		renderSummary({
 			selection,
 			executor,
+			root,
 			packages,
 			programRevision: await revisionAt(programRoot()),
 		}),

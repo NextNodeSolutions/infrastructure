@@ -126,7 +126,7 @@ async function confirmUploadedServes(
 	attemptedDeploymentId: string | undefined,
 ): Promise<ServingRevision> {
 	const active = await target.currentServing()
-	if (matchesAttempted(active, version, attemptedDeploymentId)) {
+	if (active && matchesAttempted(active, version, attemptedDeploymentId)) {
 		writeLog(
 			`Verified active deployment after release: ${formatRevisionPlain(active)}`,
 		)

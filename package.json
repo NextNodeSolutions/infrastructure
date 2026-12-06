@@ -5,10 +5,15 @@
   "scripts": {
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "lint": "oxlint",
+    "lint": "oxlint --type-aware",
     "prepare": "node .husky/install.mjs",
     "setup-npm": "node src/setup-npm.ts",
+    "test:unit": "vitest run",
     "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "sigstore": "5.0.1",
+    "smol-toml": "1.9.1"
   },
   "devDependencies": {
     "@commitlint/cli": "21.2.4",
@@ -20,7 +25,15 @@
     "lint-staged": "17.6.0",
     "oxfmt": "0.77.0",
     "oxlint": "1.92.0",
-    "typescript": "7.0.2"
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2",
+    "vitest": "4.1.12"
+  },
+  "optionalDependencies": {
+    "@pulumi/cloudflare": "6.24.0",
+    "@pulumi/pulumi": "3.276.0",
+    "aws4fetch": "1.0.20",
+    "wrangler": "4.161.0"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -28,14 +41,10 @@
   "private": true,
   "packageManager": "pnpm@10.11.0",
   "type": "module",
-  "dependencies": {
-    "sigstore": "5.0.1",
-    "smol-toml": "1.9.1"
-  },
-  "optionalDependencies": {
-    "@pulumi/cloudflare": "6.24.0",
-    "@pulumi/pulumi": "3.276.0",
-    "aws4fetch": "1.0.20",
-    "wrangler": "4.161.0"
+  "pnpm": {
+    "overrides": {
+      "cross-spawn@>=7.0.0 <7.1.1": "7.1.2",
+      "ws@>=8.0.0 <8.23.0": "8.23.1"
+    }
   }
 }

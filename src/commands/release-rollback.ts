@@ -44,11 +44,11 @@ type VerifiedRollbackContext = ContextWithPrevious & {
 }
 
 export function matchesAttempted(
-	active: ServingRevision | undefined,
+	active: ServingRevision,
 	version: string,
 	attemptedDeploymentId: string | undefined,
-): active is ServingRevision {
-	if (!active || !servesUploadedVersion(active, version)) return false
+): boolean {
+	if (!servesUploadedVersion(active, version)) return false
 	return !attemptedDeploymentId || active.id === attemptedDeploymentId
 }
 
@@ -76,6 +76,7 @@ async function confirmFailedRevisionServes(
 			: 'No active deployment found after failed health check',
 	)
 	if (
+		!active ||
 		!matchesAttempted(
 			active,
 			context.deployed.version,

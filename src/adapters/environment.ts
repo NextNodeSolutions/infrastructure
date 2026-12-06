@@ -39,7 +39,8 @@ export function takeVariable(name: string): string {
 export function takeOptionalVariable(name: string): string | undefined {
 	const taken = process.env[name]
 	Reflect.deleteProperty(process.env, name)
-	return taken || undefined
+	if (!taken) return undefined
+	return taken
 }
 
 export type ToolEnvironment = Readonly<Record<string, string>>
