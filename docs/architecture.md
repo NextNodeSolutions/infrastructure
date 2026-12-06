@@ -1,6 +1,6 @@
 # Architecture
 
-How the repository is split between the workflow files and the program, and what happens in each job of a `Checks` run. The deploy workflows share the split and have a page of their own, [deployment.md](deployment.md). The rules that keep it this way are in the root [AGENTS.md](../AGENTS.md).
+How this repository splits responsibility between workflow files and the TypeScript program, and how a `Checks` run executes. The deploy workflows share the same split and are documented in [deployment.md](deployment.md). The invariants governing changes live in [AGENTS.md](../AGENTS.md).
 
 ## The parts
 
@@ -15,19 +15,25 @@ flowchart TD
     A --> X[Files, processes, git, pnpm, GitHub, the vault, Cloudflare, the registry]
 ```
 
-A workflow file holds what only GitHub reads. Everything else is the program.
+A workflow file holds only what GitHub itself reads. Every decision belongs to the program.
 
-| The workflow file decides                                          | The program decides                                         |
-| ------------------------------------------------------------------ | ----------------------------------------------------------- |
-| When a run starts, and that a newer push cancels it                | Whether the repository has anything to check                |
-| What a job may touch, and which token GitHub hands it              | Whether the manifest is complete, and how to refuse it      |
-| Which jobs exist, which waits for which, which is skipped          | Which packages a change reaches, and through which executor |
-| Which action versions, runner image and Node run the program       | Which statuses exist, and which command each one runs       |
-| That a matrix entry or an output reaches the program as a variable | What goes in the outputs and the job summary                |
+| The workflow file decides                             | The program decides                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------ |
+| Triggers and concurrency cancellation                 | Whether the repository has anything to check or deploy             |
+| Per-job permissions and which token GitHub supplies   | Whether manifests and `nextnode.toml` are valid, and how to refuse |
+| Job graph, `if` guards, and matrix expansion          | Which packages a change reaches and which executor runs them       |
+| Pinned actions, runner image, and Node setup          | Which statuses exist and the exact argument arrays each runs       |
+| Passing matrix entries, outputs, and tokens via `env` | Output values, annotations, and job summaries                      |
 
-The program is in three layers. The domain holds types and rules and performs no IO: it decodes a manifest into a typed value, picks the executor, turns a selection into pnpm's filter, turns a plan into commands as argument arrays, and renders the outputs and the summary. The adapters each hold one kind of IO or one outside system and may read the domain's types. The commands, one per job, wire adapters and domain. The entry point dispatches on the command name and turns a refusal into an annotation. One command is run by a person instead of a job: `setup-npm` has an entry point of its own, prints to the person's terminal, and holds the person's npm session, so no workflow file names it.
+The program has three layers enforced by [oxlint.config.ts](../oxlint.config.ts):
 
-The deploy commands reuse what the checks decide with: the manifest decoder, the executor, the build commands and pnpm's filter. They add the decoder of `nextnode.toml`, the rule that selects what a merge deploys, the configuration a release uploads with, and one adapter per outside system.
+- **Domain** (`src/domain/`): pure types and rules with no IO and no imports outside itself. Decodes manifests and declarations, detects the executor, computes pnpm filters, builds command argument arrays, and renders outputs and summaries.
+- **Adapters** (`src/adapters/`): each encapsulates one kind of IO or outside system (files, child processes, git, pnpm, audit, GitHub channels and API, Tailscale, Infisical, Cloudflare, Pulumi, Wrangler, npm, Sigstore) and may import only domain modules and sibling adapters.
+- **Commands** (`src/commands/`): one module per job, wiring adapters and domain together.
+
+[src/cli.ts](../src/cli.ts) moves the program out of the project tree and loads [src/main.ts](../src/main.ts), which dispatches on the command name and turns any `Refusal` into a file-scoped GitHub error annotation. One interactive command is run by a person rather than CI: [src/setup-npm.ts](../src/setup-npm.ts) (`pnpm setup-npm`) prints to a terminal and uses the person's local npm session, so no workflow file invokes it.
+
+The deploy commands reuse manifest decoding, executor detection, build command tables, and pnpm filtering, adding `nextnode.toml` decoding, deployment selection, generated tool configurations, and adapters for external services.
 
 ## How a job gets the program
 
@@ -39,20 +45,25 @@ sequenceDiagram
     participant P as Program
     J->>G: check out the project
     J->>G: check out this repository at the commit of the workflow file
-    J->>G: set up the program's Node from its own version file
+    J->>G: set up the program's Node from .node-version
     J->>P: run one command
     P->>P: move its checkout out of the project tree
-    opt a deploy command
+    opt a deploy command that needs dependencies
         P->>P: install its own dependencies from its own lockfile
     end
     P->>P: do the job's work
 ```
 
-GitHub tells a job which repository and commit its workflow file came from, and the job checks that out beside the project. A branch under test therefore runs the branch's program, and `main` runs the program of `main`, with nothing to publish and no reference to bump. The checkout can only land inside the workspace, so the program moves it to the runner's scratch directory before anything of the project runs. The project's lint, format and test tools walk the tree they run in, and must never see a platform file.
+Each job checks out this repository at `job.workflow_repository` and `job.workflow_sha` beside the project checkout. A branch under test therefore runs its own program, and `main` runs `main`, with no separate artifact to publish or tag to bump. Because `actions/checkout` only writes inside the workspace, [src/cli.ts](../src/cli.ts) immediately moves the program directory to `RUNNER_TEMP` before importing the rest of the code, so project linters, formatters, and test runners never scan platform files.
 
-Node loads the program's TypeScript as is, with no build output. The check commands have no dependency and install nothing. The deploy commands have a few: a TOML parser for every job that reads a `nextnode.toml`, a Sigstore client that signs a package's provenance, and tools for signing storage requests, bundling, uploading and provisioning. The program installs them itself once it has left the project tree, from its own lockfile, with the pnpm its own manifest pins and with lifecycle scripts off, so no file of the project takes part. A module loads a dependency when it calls it, never when it is imported, which keeps the check commands runnable with nothing installed.
+Node loads the TypeScript sources directly with type stripping and no build step. Check commands (`discover`, `check`, `build`) have zero third-party dependencies and install nothing. Deploy commands that read `nextnode.toml`, sign provenance, or talk to Cloudflare/Pulumi install the program's own dependencies after leaving the project tree, from this repository's lockfile, using the pnpm pinned in this repository's `package.json`, with `--frozen-lockfile --prod --ignore-scripts`:
 
-The jobs that only read the project, and the jobs that never see it, run the program on the Node version this repository pins in `.node-version`. The jobs that install and build the project run it on the project's Node, the major its manifest declares, which is why that major must be one from which Node strips types.
+- **`plain` profile** (`--no-optional`): installs core runtime dependencies (TOML parsing and Sigstore signing) for `deploy-plan`, `deploy-discover`, and package builds/verifications/releases.
+- **`deploying` profile**: includes optional dependencies (Wrangler, Pulumi, Cloudflare provider, SigV4 signing) for Worker builds, verifications, and releases.
+
+Third-party packages are dynamically imported only where called, keeping check commands and dependency-free commands (`deploy-anchor`, `check-npm-publisher`) runnable with nothing installed.
+
+Jobs that do not run project scripts use the Node version pinned in `.node-version`. Jobs that install, check, or build the project run on the project's declared `engines.node` major, which is why that major must support Node type stripping.
 
 ## Checks
 
@@ -69,43 +80,46 @@ sequenceDiagram
     alt no manifest
         P->>G: outputs that select nothing, summary says why
     else manifest incomplete
-        Note over P,G: refused with an annotation on the manifest naming the field
+        Note over P,G: refused with an annotation on package.json naming the field
     else
-        P->>R: look for the workspace file and the task runner file
+        P->>R: detect pnpm-workspace.yaml and turbo.json
         opt workspace on a pull request
-            P->>R: merge base with the target branch, root files changed since it
+            P->>R: compute merge base with target branch and check root files changed
         end
         opt workspace
-            P->>N: run pnpm at the declared version, listing the selected packages
+            P->>N: run pnpm at the declared version to list selected packages
             P->>R: read the manifest of each selected package
         end
-        P->>P: add the root's checks of the whole repository, and the audit
-        P->>G: outputs with the Node major, the matrix and the build plan
-        P->>G: summary with the selection and its reason, the packages, the program's revision
+        P->>P: add workspace root repository-wide checks and the security audit
+        P->>G: write node, checks, and build outputs
+        P->>G: write summary with selection reason, packages, repository-wide checks, and program revision
     end
 ```
 
-The outputs are the contract between the jobs: the Node major the other jobs install, the matrix as a JSON list, and the build plan as a JSON object or nothing. A matrix entry says its kind: a script a package or the root declares, or the audit the platform runs. Each script entry and the build plan carry the executor they run through. Each is one line, so a project value with a line break is refused rather than written.
+Discover validates the root `package.json` before fetching pnpm (via `npm exec --package=pnpm@<version>`), so a bad `packageManager` or `engines.node` always fails with a clear file annotation. Its outputs (`node`, `checks`, `build`) are the contract with downstream jobs. Each matrix entry in `checks` carries a `kind` (`script` or `audit`); script entries and `build` also carry the detected `executor`. Every output is strictly single-line; values containing line breaks are refused by [src/adapters/github.ts](../src/adapters/github.ts).
 
 #### Which packages run
 
 ```mermaid
 flowchart TD
-    A[Root package.json] -->|no workspace file| S[The single package]
-    A -->|workspace file| E{Pull request?}
-    E -->|no, a release or a call| ALL[Every package]
-    E -->|yes| R{Root file changed since the base?}
+    A[Root package.json] -->|no pnpm-workspace.yaml| S[The single package]
+    A -->|pnpm-workspace.yaml| E{Pull request?}
+    E -->|no, workflow_call| ALL[Every package]
+    E -->|yes| R{Root file changed since merge base?}
     R -->|yes| ALL
-    R -->|no| F[Packages changed since the base<br/>and every package that depends on them]
+    R -->|no| F[Packages changed since merge base<br/>and their transitive dependents]
 ```
 
-Selection follows the package graph, never file paths. A change in a shared package runs the checks of every package that depends on it, transitively, because that is where the change can break something. The base is the merge base with the target branch, so an old branch is not punished for what happened on `main` meanwhile. pnpm's own filter computes the set, so the workflow never guesses the graph.
+Selection follows the pnpm dependency graph rather than static path filters. A change in a shared package selects every package that depends on it transitively. Comparing against the merge base with `GITHUB_BASE_REF` ensures an older branch is not penalized for unrelated commits on the target branch.
 
-Root files invalidate everything. The root manifest, the lockfile, the workspace file, the root TypeScript configuration, the task runner file and `.npmrc` are read by every package, so a change to any of them selects every package. The list lives in the domain next to the selection rule.
+A change to any root file listed in `ROOT_FILES` in [src/domain/selection.ts](../src/domain/selection.ts) (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.json`, `turbo.json`, `.npmrc`) selects every workspace package because all packages depend on those files.
 
-Two kinds of change are filtered out of the diff: Markdown files never select a package, and a change that only touches test files selects the package but not its dependents.
+Two filters apply in `Checks` (and not in `Deploy`):
 
-Selection applies to packages only. A check of the whole repository, which a workspace root declares, and the security audit are in the matrix of every run, whatever changed: the first covers every package, and the second depends on the advisories known that day as much as on the lockfile. The matrix is empty only for a repository without a manifest.
+- Markdown files (`**/*.md`) are ignored when computing changed packages.
+- Test-only changes (`**/*.{test,spec}.*`) select the changed package without propagating to its dependents.
+
+Package selection applies to package-scoped checks and `build` only. Repository-wide root checks (declared at a workspace root and marked `isRepositoryWide` in [src/domain/checks.ts](../src/domain/checks.ts), such as `proof:check`) and the platform `Security audit` are always included whenever a root `package.json` exists.
 
 ### Check and Build
 
@@ -115,55 +129,55 @@ sequenceDiagram
     participant J as Job
     participant P as Program
     participant R as Project checkout
-    J->>J: set up pnpm at the declared version, then the project's Node with the dependency cache
-    J->>P: run with the matrix entry, or the build plan, as one variable
-    alt a script
-        P->>R: install, frozen to the lockfile
-        P->>R: the executor's commands for the package and the script
-    else the audit
-        P->>P: copy the lockfile beside an empty manifest, in the scratch directory
-        P->>P: audit that copy, nothing installed
+    J->>J: set up pnpm at the declared version and the project's Node with pnpm cache
+    J->>P: run with CHECK or BUILD as one JSON variable
+    alt script check or build
+        P->>R: pnpm install --frozen-lockfile
+        P->>R: run the executor's commands for the package and script
+    else security audit
+        P->>P: copy pnpm-lock.yaml beside an empty package.json in RUNNER_TEMP
+        P->>P: run pnpm audit --audit-level high there without installing
     end
 ```
 
-| Repository                  | Executor  | What runs before the script                                            |
-| --------------------------- | --------- | ---------------------------------------------------------------------- |
-| Single package              | pnpm      | Nothing                                                                |
-| Workspace                   | pnpm      | `build` of the package's workspace dependencies, when they declare one |
-| Workspace with `turbo.json` | Turborepo | What `dependsOn` says, with Turborepo's cache                          |
+| Repository                  | Executor | What runs before a package script                                     |
+| --------------------------- | -------- | --------------------------------------------------------------------- |
+| Single package              | `single` | Nothing (`pnpm run <script>`)                                         |
+| Workspace                   | `pnpm`   | `build` of the package's workspace dependencies when they declare one |
+| Workspace with `turbo.json` | `turbo`  | Whatever `turbo.json` `dependsOn` specifies, using Turborepo's graph  |
 
-A check the workspace root declares runs from the root with nothing built first, so its script builds what it needs. The build job runs the same way as a package's check for the selected packages that declare a build, in dependency order. Every command is an argument array handed to a child process: no shell ever reads a package name or a script name.
+A workspace root repository-wide check runs with the `single` executor from the repository root with no prior workspace builds, so its script builds what it needs. The `Build` job runs only after all `Check` jobs succeed (or are skipped) when at least one selected package declares `build`, executing builds in dependency order through the same executor table in [src/domain/commands.ts](../src/domain/commands.ts).
 
 ### What a failure leaves
 
-| Outcome                                                       | On the pull request                                                                                  |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| The manifest cannot be read, or a field is missing or too old | The Discover job fails with an annotation on `package.json`. No other job starts.                    |
-| A check failed                                                | Its status is red, the other checks finish, Build is skipped.                                        |
-| The build failed                                              | The Build status is red.                                                                             |
-| A newer push                                                  | The older run is cancelled and reads as such.                                                        |
-| No manifest                                                   | Discover is green, no other job runs, the summary says why.                                          |
-| A dependency has a high or critical advisory                  | The Security audit status is red and lists each advisory with its patched version.                   |
-| No lockfile                                                   | The Security audit fails with an annotation on `pnpm-lock.yaml`.                                     |
-| The program itself fails                                      | The job fails with an annotation carrying the error, and the step log shows the command that failed. |
+| Outcome                                                       | On the pull request                                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Root `package.json` cannot be read, or a required field fails | Discover fails with an annotation on `package.json`. No downstream job starts.       |
+| A check fails                                                 | Its status is red, sibling checks finish (`fail-fast: false`), and Build is skipped. |
+| Build fails                                                   | The Build status is red.                                                             |
+| A newer push arrives on the pull request                      | The in-progress run is cancelled.                                                    |
+| No root `package.json`                                        | Discover is green, no other job runs, and the summary explains why.                  |
+| A dependency has a high or critical advisory                  | Security audit fails and prints the advisories and patched versions.                 |
+| No `pnpm-lock.yaml` beside root `package.json`                | Security audit fails with an annotation on `pnpm-lock.yaml`.                         |
+| The program hits an unexpected error                          | The job fails with an error annotation and the step log shows the failing command.   |
 
 ## Deployments
 
-`Deploy plan` and `Deploy` are built from the same parts: a workflow file with one `run` line per job, a command per job, adapters and the domain. What differs is what the jobs hold. `Checks` holds nothing, so one kind of job can do everything. A deployment holds credentials, so its jobs are split between those that run the project and those that hold something. The trigger, the jobs, the selection, the release and what each failure leaves are in [deployment.md](deployment.md).
+`Deploy plan`, `Deploy`, and `Publish npm packages` use the same workflow/program split. Unlike `Checks`, deployment workflows handle write tokens and release credentials, so they separate jobs that run project code from jobs that hold write permissions or identity tokens. See [deployment.md](deployment.md).
 
 ## Trust boundary
 
-This is the boundary of `Checks`. The deploy workflows keep it for every job that runs the project and add a second one around the job that holds credentials, described in [deployment.md](deployment.md#trust-boundary).
+This boundary covers `Checks`. Deployment workflows preserve it for every job that runs the project and add a second boundary around credentialed jobs in [deployment.md](deployment.md#trust-boundary).
 
-| Trusted                                                             | Untrusted                                                                                                                         |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| The job, with the read-only repository token GitHub gives every run | The project's code, its dependencies and their lifecycle scripts, its `.npmrc`, its workspace file, its package names and scripts |
+| Trusted                                                               | Untrusted                                                                                                                     |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| The runner job with its read-only repository token (`contents: read`) | The project's code, dependencies and lifecycle scripts, `.npmrc`, workspace config, package names, script names, and lockfile |
 
-The token is never written into either checkout and never referenced by a step. What the project controls travels one of three ways: as JSON that a decoder turns into a typed value, as an element of an argument array that a child process receives, or as a variable the workflow sets from a matrix entry or an output. No shell reads any of it. The program spawns processes without one, and the one `run` line of a job names no project value. The two line protocols GitHub parses, outputs and workflow commands, go through one adapter that refuses a line break in an output and escapes the text of an annotation.
+Checkout steps set `persist-credentials: false`, and `Checks` requests no write permissions or OIDC identity token. Every project-controlled value crosses the boundary only as decoded JSON, as an element of a child-process argument array (never passed to a shell), or as an explicit `env` variable. No `run:` line interpolates a project value. Outputs and workflow commands pass exclusively through [src/adapters/github.ts](../src/adapters/github.ts), which rejects line breaks in outputs and escapes command properties and data.
 
-The audit is the one check whose verdict the project must not shape, so it never runs in the project tree. It reads one committed file, the lockfile, copied into a fresh directory of the runner's scratch space before anything of the project has run in that job.
+The security audit must not be influenced by project configuration, so [src/adapters/audit.ts](../src/adapters/audit.ts) never executes `pnpm install` and never runs `pnpm audit` inside the project tree. It copies only `pnpm-lock.yaml` beside an empty `{}` `package.json` in a fresh directory under `RUNNER_TEMP` and runs `pnpm audit --audit-level high` there.
 
-| Guarantee                                     | Probe, run through the `check` command with the audit entry                                                               |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| A project cannot silence an advisory          | A manifest that lists the advisories of its lockfile under `pnpm.auditConfig.ignoreGhsas`: the audit still fails on them. |
-| A project cannot choose who answers the audit | An `.npmrc` whose `registry` answers nothing: the audit still reports the lockfile's advisories.                          |
+| Guarantee                                    | Probe (run via `check` with the `audit` matrix entry)                                                                       |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A project cannot silence an advisory         | Add the lockfile's advisory IDs under `pnpm.auditConfig.ignoreGhsas` in `package.json`: the audit still fails on them.      |
+| A project cannot redirect the audit registry | Add an `.npmrc` pointing `registry` at an unreachable or empty endpoint: the audit still reports the lockfile's advisories. |

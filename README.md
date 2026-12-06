@@ -1,8 +1,8 @@
 # NextNode infrastructure
 
-The checks and deployments of NextNode projects run here. `Checks` verifies a pull request. `Deploy plan` says what its merge would deploy. `Deploy` deploys the default branch after the merge. A package repository calls the shared `publish-npm.yml` from its own `deploy.yml` so npm sees the package repository's GitHub identity.
+Central checks and deployments for NextNode repositories live here. `Checks` verifies pull requests. `Deploy plan` shows what a merge would deploy. `Deploy` releases Workers from the default branch after a merge. A repository that publishes npm packages calls the shared `publish-npm.yml` workflow from its own `.github/workflows/deploy.yml` so npm sees the package repository's GitHub identity.
 
-The repository is two things. Workflow files that say when a run starts, which jobs exist and what each may touch. And a TypeScript program that makes every decision: what the project declares, what the platform runs in every repository, which packages a change reaches, which command a check runs, what a merge deploys and where. Each job fetches the program at the workflow's own commit and runs it with Node, with no build. The workflows carry no list of projects, packages, checks or deployments: the program reads the repository it runs in, so the same files serve a single package, a pnpm workspace with many packages, and a repository that holds no JavaScript at all.
+The repository has two parts: workflow files under [.github/workflows](.github/workflows) that define triggers, permissions, concurrency, jobs, and pinned actions; and a TypeScript program under `src/` that makes every decision. Each job checks out the program at the workflow file's own commit and runs it directly with Node, with no build step. The workflows list no repositories, packages, checks, or deployments: the program reads the repository it runs in, so the same files serve a single package, a pnpm workspace, and a repository with no JavaScript at all.
 
 ## What the checks do
 
@@ -14,7 +14,7 @@ stateDiagram-v2
     Discover --> Checks: a package.json
     state Checks {
         direction LR
-        Check: one job per package and script, and one for the audit
+        Check: one job per package and script, root checks, and the audit
     }
     Checks --> Build: every check passed and a package declares build
     Checks --> Done: every check passed, no build
@@ -26,12 +26,12 @@ stateDiagram-v2
     Done --> [*]
 ```
 
-1. **Discover** checks out the project with full history, reads the root `package.json`, decides which packages are concerned, and emits one matrix entry per package and declared script, one per check the workspace root declares for the whole repository, and one for the security audit. Its job summary says what was selected and why, and names the revision of the program that decided.
-2. **Check** runs each matrix entry as its own job, in parallel, each reported as its own status on the pull request. One failure never stops the others.
-3. **Build** runs once every check passed, for the selected packages that declare a `build` script, in dependency order.
-4. The run's conclusion is what the ruleset reads: a failed check or build blocks the merge, a repository without a `package.json` merges freely.
+1. **Discover** checks out the project with full history, validates the root `package.json`, selects the packages a change reaches, and emits one matrix entry per selected package and declared script, one per repository-wide check declared by a workspace root, and one for the security audit. Its summary states what was selected, why, and which revision of the program decided.
+2. **Check** runs every matrix entry in parallel, each as its own pull request status. One failure does not stop the others.
+3. **Build** runs after every check passes, for the selected packages that declare a `build` script, in dependency order.
+4. The ruleset reads the run's conclusion: a failed check or build blocks merge, and a repository without a root `package.json` merges freely.
 
-A new push to the pull request cancels the run in progress. A run another workflow started, such as a release, keeps that workflow's event and is not cancelled. How each job works, which packages a change selects and what a failure leaves are in [docs/architecture.md](docs/architecture.md).
+A newer push to a pull request cancels the run in progress. A run invoked via `workflow_call` keeps its caller's lifecycle and is not cancelled. Details on job structure, graph selection, and failure outcomes are in [docs/architecture.md](docs/architecture.md).
 
 ## What a deployment does
 
@@ -62,25 +62,25 @@ stateDiagram-v2
     Refused --> [*]
 ```
 
-1. A merge moves the head of the **standing pull request**, the one pull request each repository keeps open from its default branch into a branch that never moves. A ruleset requires `Deploy` there, so the merge starts the run.
-2. **Discover** reads each `nextnode.toml`. It checks npm for the declared package versions and compares Workers with their last successful deployment. Its summary gives the reason for each decision.
-3. **Build** installs, builds and bundles each selected deployable on its own runner, and leaves plain files.
-4. **Release** takes those files and deploys them: it creates the databases and buckets the file binds, applies the migrations, uploads the Worker, waits for it to answer, and rolls back to the previous version if health fails, or publishes the package. It is the only job that holds credentials and it runs nothing of the project.
-5. GitHub's environment of each deployable records what serves, with its address. A failure says its cause and the next action, and the next run deploys everything since the last success.
+1. A merge moves the head of the **standing pull request**, which each repository keeps open from its default branch into `deployments`, a locked branch that never moves. The `Deploy` ruleset triggers on that pull request, and a package repository's `.github/workflows/deploy.yml` calls `publish-npm.yml` on the same event.
+2. **Discover** reads each `nextnode.toml`, compares Workers against their last verified successful GitHub deployment, and checks npm for each declared package version. Its summary explains every decision.
+3. **Build** installs, builds, and bundles or packs each selected deployable on its own runner and uploads plain files.
+4. **Release** verifies the standing pull request, live default-branch tip, committed declaration, and plain-file artifact before requesting any credential. For a Worker, it reserves resource names, provisions missing D1 databases and R2 buckets, applies migrations, uploads the bundle, verifies production health, and rolls back automatically if health fails. For an npm package, it verifies the packed tarball, exchanges GitHub OIDC identity for a single-package npm token, signs Sigstore provenance for public repositories, and publishes. It is the only job that deploys and it runs nothing of the project.
+5. Each deployable's GitHub environment records what serves with its URL. Failures keep the last successful deployment as the baseline so the next run catches up.
 
-On a pull request, `Deploy plan` shows the same selection before the merge. Why deployments run on a pull request, what each job holds and what each failure leaves are in [docs/deployment.md](docs/deployment.md).
+On pull requests into the default branch, `Deploy plan` previews the same selection before merge and opens the standing pull request when missing. The full deployment lifecycle, trust boundaries, and failure handling are in [docs/deployment.md](docs/deployment.md).
 
 ## What a project declares
 
-Everything the checks need comes from the project's root `package.json`. A missing field refuses the run with an annotation that names the field, before any job installs anything.
+Everything `Checks` needs lives in the root `package.json`. A missing or invalid field refuses Discover with an annotation on `package.json` before any job installs dependencies.
 
-| Field            | Read as                                                                                                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packageManager` | The exact pnpm version, as `pnpm@X.Y.Z`. The install is frozen to the lockfile.                                                                                                 |
-| `engines.node`   | The Node major, the first number of the range, which the check jobs install. A major too old for Node to strip types is refused, and the refusal names the lowest one accepted. |
-| `scripts`        | The checks. A script that exists runs, a script that does not exist is not a check.                                                                                             |
+| Field            | Read as                                                                                                                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packageManager` | The exact pnpm version, as `pnpm@X.Y.Z` (an optional integrity hash suffix is accepted). Installs run frozen to `pnpm-lock.yaml`.                                                            |
+| `engines.node`   | The Node major (the first number in the range) installed by check and build jobs. Must be a major that supports Node type stripping; see [src/domain/toolchain.ts](src/domain/toolchain.ts). |
+| `scripts`        | The declared checks. Only scripts present in the catalogue below run; an absent script is simply not a check.                                                                                |
 
-The scripts the workflow knows, and the status each one produces on the pull request:
+Known scripts and the pull request status each produces (catalogue in [src/domain/checks.ts](src/domain/checks.ts)):
 
 | Script             | Status                          |
 | ------------------ | ------------------------------- |
@@ -91,21 +91,23 @@ The scripts the workflow knows, and the status each one produces on the pull req
 | `test:integration` | Integration tests               |
 | `test:e2e`         | End-to-end tests                |
 | `proof:check`      | Proofs                          |
-| `build`            | Build, after every check passed |
+| `build`            | Build, after every check passes |
 
-A single package and a workspace are both served. In a workspace each package declares what checks it, and the status carries the package name, as `Lint (@scope/name)`. The root's own scripts drive the packages and are not checks, with one exception: a check of the whole repository, which the root declares and which runs once, from the root, on every pull request. `proof:check` is one, so proofs can sit beside one package or cover the repository.
+Both single-package repositories and pnpm workspaces are supported. In a workspace, each package declares its own checks and its status carries the package name, such as `Lint (@scope/name)`. Workspace root scripts are not run as checks except for repository-wide checks marked in the catalogue (`proof:check`), which run once from the root on every pull request in addition to any package-level declarations.
 
 ## What the platform runs in every repository
 
-Some checks need nothing a project wrote, so the program runs them itself and no repository declares, forgets or weakens them.
+Platform-required checks depend on nothing a project declares and cannot be disabled or weakened by project configuration.
 
-| Check          | What runs                                                                   | Fails when                                               |
-| -------------- | --------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Security audit | `pnpm audit` on the lockfile alone, outside the project's own configuration | A dependency has a known advisory rated high or critical |
+| Check          | What runs                                                                              | Fails when                                               |
+| -------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Security audit | `pnpm audit --audit-level high` on a copy of `pnpm-lock.yaml` outside the project tree | A dependency has a known advisory rated high or critical |
 
-A red audit is repaired in the repository: update the dependency, or force the patched version with a pnpm override. The audit reads no ignore list. An advisory published after a pull request opened turns it red without any change to it, which is the point: the default branch has the same advisory.
+Fix a failing audit in the repository by updating the dependency or forcing a patched version with a pnpm override. The audit ignores any project `pnpm.auditConfig` or `.npmrc`, so a newly published advisory turns pull requests red immediately because the default branch carries the same vulnerability.
 
-To be deployed, a project adds one file and nothing else: a `nextnode.toml` at its root, or beside the `package.json` of each package of a workspace that deploys.
+## Declaring a deployable
+
+A project declares deployments with `nextnode.toml` at its root (single package) or beside each deployable package's `package.json` (workspace):
 
 ```toml
 main = "src/worker.ts"
@@ -118,30 +120,30 @@ binding = "DB"
 domain = "api.example.com"
 ```
 
-The keys are Wrangler's own, so the file is also the Worker's local configuration. It names no Worker, no account and no database: the platform derives every name from the repository and the package. A file with a `[package]` table publishes the package beside it to npm instead. Every key is in [docs/nextnode-toml.md](docs/nextnode-toml.md).
+Worker keys follow Wrangler's schema, so the same file works for local development (`wrangler dev --config nextnode.toml`, `wrangler types --config nextnode.toml`). A file never names a Worker, account, database, or bucket: the platform derives every resource name from the repository and package. A file containing `[package]` publishes the package beside it to npm instead. Every accepted key is documented in [docs/nextnode-toml.md](docs/nextnode-toml.md).
 
 ## Quickstart
 
-A project repository holds no `.github/workflows/` files. Onboarding takes two sides:
+Most project repositories keep no `.github/workflows/` files at all; only repositories publishing npm packages add `.github/workflows/deploy.yml` calling `publish-npm.yml`.
 
 ### Project repository
 
-1. Declare `packageManager` (`pnpm@X.Y.Z`), `engines.node` (a major Node strips types on, see [src/domain/toolchain.ts](src/domain/toolchain.ts)), and the check/build `scripts` above in the root `package.json`.
-2. To deploy, add `nextnode.toml` at the repository root (single package) or beside each deployable package's `package.json` (workspace). Production is the only CI environment; for local Worker development, run `wrangler dev --config nextnode.toml` and `wrangler types --config nextnode.toml`. Every accepted key is in [docs/nextnode-toml.md](docs/nextnode-toml.md).
-3. For an npm package, set its `repository` field and run `pnpm setup-npm <path-to-project-checkout>` from a checkout of this repository with dependencies installed before the first publishing merge. See [docs/deployment.md](docs/deployment.md#setting-up-npm).
+1. Declare `packageManager` (`pnpm@X.Y.Z`), `engines.node` (a major Node strips types on; see [src/domain/toolchain.ts](src/domain/toolchain.ts)), and the desired check and `build` `scripts` in the root `package.json`.
+2. To deploy, add `nextnode.toml` at the repository root (single package) or beside each deployable workspace package's `package.json`. Production is the only CI environment. See [docs/nextnode-toml.md](docs/nextnode-toml.md).
+3. For npm packages, set the package `repository` field, add `.github/workflows/deploy.yml` calling `NextNodeSolutions/infrastructure/.github/workflows/publish-npm.yml@main` on `pull_request`, and run `pnpm setup-npm <path-to-project-checkout>` from a checkout of this repository with dependencies installed before the first publishing merge. See [docs/deployment.md](docs/deployment.md#setting-up-npm).
 
 ### Organization
 
-1. Confirm the one-time organization prerequisites (the three rulesets and, for Worker releases, the `NEXTNODE_DEPLOY_*` organization variables and secret) in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
-2. Add the repository to the include list of the rulesets it needs: `Checks` for pull request verification, and both `Deploy plan` and `Deploy` (which also locks `deployments`) for any repository that deploys Workers or publishes npm packages. For Worker repositories, also grant repository access to the `NEXTNODE_DEPLOY_*` organization variables and secret when scoped to selected repositories.
-3. Open a pull request into the default branch as a person: `Deploy plan` opens the standing pull request (`main` into `deployments`), whose first run waits for one maintainer approval.
+1. Confirm the organization prerequisites (rulesets and, for Worker releases, the `NEXTNODE_DEPLOY_*` organization variables and secret) in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
+2. Add the repository to the include list of the `Checks` ruleset and, for repositories that deploy Workers or publish npm packages, the `Deploy plan` and `Deploy` rulesets (which also lock `deployments`). For Worker repositories, grant access to the `NEXTNODE_DEPLOY_*` organization variables and secret when scoped to selected repositories.
+3. Open a pull request into the default branch from a branch of the repository: `Deploy plan` creates `deployments` and opens the standing pull request (`main` into `deployments`), whose first run waits for one maintainer approval.
 
 ## Where to look
 
-| Question                                                                            | Source of truth                                                                                                                                                            |
-| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Which scripts run as checks, and how workspace selection works                      | [docs/architecture.md](docs/architecture.md), [src/domain/checks.ts](src/domain/checks.ts), [src/domain/selection.ts](src/domain/selection.ts)                             |
-| What `nextnode.toml` accepts, dev vs prod surface, and derived names                | [docs/nextnode-toml.md](docs/nextnode-toml.md), [src/domain/nextnode-toml.ts](src/domain/nextnode-toml.ts), [src/domain/nextnode-worker.ts](src/domain/nextnode-worker.ts) |
-| PR life cycle, onboarding, trust boundary, reading evidence, rollbacks and failures | [docs/deployment.md](docs/deployment.md), [src/domain/release-failure.ts](src/domain/release-failure.ts), [src/domain/platform.ts](src/domain/platform.ts)                 |
-| Workflow triggers, job permissions, and CLI entry points                            | [.github/workflows](.github/workflows), [src/cli.ts](src/cli.ts), [src/main.ts](src/main.ts)                                                                               |
-| Rules for changing this repository, local canary runs, and security probes          | [AGENTS.md](AGENTS.md)                                                                                                                                                     |
+| Question                                                                                | Source of truth                                                                                                                                                            |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which scripts run as checks, audit isolation, and how workspace selection works         | [docs/architecture.md](docs/architecture.md), [src/domain/checks.ts](src/domain/checks.ts), [src/domain/selection.ts](src/domain/selection.ts)                             |
+| What `nextnode.toml` accepts, supported surface, and derived names                      | [docs/nextnode-toml.md](docs/nextnode-toml.md), [src/domain/nextnode-toml.ts](src/domain/nextnode-toml.ts), [src/domain/nextnode-worker.ts](src/domain/nextnode-worker.ts) |
+| Standing PR lifecycle, onboarding, trust boundaries, evidence, rollbacks, and npm setup | [docs/deployment.md](docs/deployment.md), [src/domain/release-failure.ts](src/domain/release-failure.ts), [src/domain/platform.ts](src/domain/platform.ts)                 |
+| Workflow triggers, job permissions, and CLI entry points                                | [.github/workflows](.github/workflows), [src/cli.ts](src/cli.ts), [src/main.ts](src/main.ts), [src/setup-npm.ts](src/setup-npm.ts)                                         |
+| Guarantees, architecture rules, local verification, and security probes for this repo   | [AGENTS.md](AGENTS.md)                                                                                                                                                     |

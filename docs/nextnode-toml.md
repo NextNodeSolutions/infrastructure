@@ -1,30 +1,30 @@
 # nextnode.toml
 
-What a project writes to be deployed: where the file lives, the keys it takes, the names the platform derives from it, and how a mistake is reported. How the file becomes a deployment is in [deployment.md](deployment.md).
+What a project declares to be deployed: where the file lives, which keys are accepted, how the platform derives resource names, and how invalid declarations are caught. How a declaration turns into a live release is in [deployment.md](deployment.md).
 
 ## Where the file lives
 
 ```mermaid
 flowchart TD
-    A[Root package.json] -->|no workspace file| S[One nextnode.toml at the root]
-    A -->|workspace file| W[One nextnode.toml beside the package.json of each package that deploys]
+    A[Root package.json] -->|no pnpm-workspace.yaml| S[One nextnode.toml at the root]
+    A -->|pnpm-workspace.yaml| W[One nextnode.toml beside each deployable package.json]
     S --> D[One deployable, named after the repository]
     W --> E[One deployable per file, named after the repository and the package]
 ```
 
-One file is one deployable: a Worker or a package. A single-package repository declares at its root. A workspace declares in its packages and never at its root, because the root is a dependency of every package and a root declaration would deploy on every change. A repository with no `nextnode.toml` deploys nothing and its runs are green.
+One `nextnode.toml` declares one deployable: either a Cloudflare Worker or an npm package. A single-package repository places it at the repository root. A pnpm workspace places it beside each deployable workspace member's `package.json` and never at the root: a workspace root is a dependency of every member, so a root `nextnode.toml` is refused with an annotation on the file.
 
-The file is the only thing a project adds. The repository's root `package.json` already carries what the checks need, and the `package.json` beside each file gives the deployable its name, its `build` script and, for a package, its version.
+A repository with no `nextnode.toml` deploys nothing and its deployment runs end green. A repository that has a root `nextnode.toml` without a root `package.json` is refused because deployment jobs need `packageManager` and `engines.node`. The `package.json` beside each `nextnode.toml` provides the package's `name`, its optional `build` script, and (for npm packages) its `version`.
 
 ## Supported surface
 
-The strict decoder in [src/domain/declaration.ts](../src/domain/declaration.ts), [src/domain/nextnode-toml.ts](../src/domain/nextnode-toml.ts) and [src/domain/nextnode-worker.ts](../src/domain/nextnode-worker.ts) is the source of truth for what the platform accepts:
+The strict decoders in [src/domain/declaration.ts](../src/domain/declaration.ts), [src/domain/nextnode-toml.ts](../src/domain/nextnode-toml.ts), and [src/domain/nextnode-worker.ts](../src/domain/nextnode-worker.ts) define the exact accepted surface:
 
-| Dimension         | Supported                                                                                                                                                                                         | Refused or out of scope                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Environments      | Production only (`[environments.production]`). Local development runs Wrangler directly against `nextnode.toml` (`wrangler dev --config nextnode.toml`, `wrangler types --config nextnode.toml`). | Any other `[environments.<name>]` key (such as `dev`, `preview`, or `staging`); CI preview deployments.                   |
-| Cloudflare Worker | Code, static assets, or both, with D1, R2, plain `[vars]`, a production domain, and a health path (exact keys below).                                                                             | Other Cloudflare bindings, secrets, explicit Worker/account/DB/bucket names or IDs, bindings on a static-only Worker.     |
-| npm package       | Public packages (`[package]` with `access = "public"`) via npm Trusted Publishing (OIDC); Sigstore provenance on public repositories, omitted on private or internal ones.                        | Restricted/private npm packages, Worker keys in the same file, `publishConfig` in the packed manifest, stored npm tokens. |
+| Dimension         | Supported                                                                                                                                                                                         | Refused or out of scope                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Environments      | Production only (`[environments.production]`). Local development uses Wrangler directly against `nextnode.toml` (`wrangler dev --config nextnode.toml`, `wrangler types --config nextnode.toml`). | Any other `[environments.<name>]` table (`dev`, `preview`, `staging`); CI preview deployments.                              |
+| Cloudflare Worker | Code (`main`), static assets (`[assets]`), or both, with D1 (`[[d1_databases]]`), R2 (`[[r2_buckets]]`), plain `[vars]`, production `domain`, and `[deploy]` `health`.                            | Other Cloudflare bindings, secrets, explicit Worker/account/database/bucket names or IDs, bindings on a static-only Worker. |
+| npm package       | Public packages (`[package]` with `access = "public"`) published via npm Trusted Publishing (OIDC), with Sigstore provenance on public repositories and omitted on private/internal ones.         | Restricted/private npm packages, Worker keys in the same file, `publishConfig` in the packed manifest, stored npm tokens.   |
 
 ## A Worker
 
@@ -49,25 +49,31 @@ domain = "api.example.com"
 health = "/health"
 ```
 
-The Worker keys are Wrangler's own, with Wrangler's meaning, so the file is also the Worker's local configuration: `wrangler types --config nextnode.toml` writes the types of its bindings, with one warning for the tables Wrangler does not know.
+Worker keys use Wrangler's own names and semantics so the same file drives local Wrangler commands (`wrangler types --config nextnode.toml` generates binding types with a warning only for the non-Wrangler `[environments]` and `[deploy]` tables). Every unknown key is refused.
 
-| Key                                                         | Read as                                                                                         |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `main`                                                      | The entry of the Worker's code. Without it the Worker serves static assets only.                |
-| `compatibility_date`                                        | Required, a date.                                                                               |
-| `compatibility_flags`                                       | A list of Wrangler's flags.                                                                     |
-| `[assets]` `directory`                                      | The directory of static files, as the build leaves it.                                          |
-| `[assets]` `binding`, `not_found_handling`, `html_handling` | Wrangler's options for assets.                                                                  |
-| `[vars]`                                                    | Plain values the Worker reads, safe to commit. The file has no key for a secret.                |
-| `[[d1_databases]]` `binding`                                | A database the Worker binds, created on the first release.                                      |
-| `[[d1_databases]]` `migrations_dir`                         | The directory of its migrations, applied before each upload.                                    |
-| `[[r2_buckets]]` `binding`                                  | A bucket the Worker binds, created on the first release.                                        |
-| `[environments.production]` `domain`                        | The hostname the Worker answers at. Without it the Worker answers at its `workers.dev` address. |
-| `[deploy]` `health`                                         | The path a release requests to decide the deployment answers. The root path when absent.        |
+| Key                                                         | Read as                                                                                                                                |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `main`                                                      | Worker script entry point, relative to the file's directory. Omit for a static-assets-only Worker.                                     |
+| `compatibility_date`                                        | Required date formatted `YYYY-MM-DD`.                                                                                                  |
+| `compatibility_flags`                                       | Optional list of Wrangler compatibility flags.                                                                                         |
+| `[assets]` `directory`                                      | Required when `[assets]` is present: static output directory produced by the build, inside the deployable.                             |
+| `[assets]` `binding`, `not_found_handling`, `html_handling` | Optional Wrangler asset configuration strings.                                                                                         |
+| `[vars]`                                                    | Optional map of plain string variables safe to commit. Secrets are never declared in `nextnode.toml`.                                  |
+| `[[d1_databases]]` `binding`                                | D1 binding name; the platform provisions the database on first release and binds its ID automatically.                                 |
+| `[[d1_databases]]` `migrations_dir`                         | Optional migrations directory inside the deployable, applied remotely before each Worker upload.                                       |
+| `[[r2_buckets]]` `binding`                                  | R2 binding name; the platform provisions the bucket on first release and binds its name automatically.                                 |
+| `[environments.production]` `domain`                        | Production custom hostname in lowercase. Required if `[environments.production]` is present; omit the table to serve on `workers.dev`. |
+| `[deploy]` `health`                                         | Optional HTTP path starting with `/` probed after upload. Defaults to `/` when omitted.                                                |
 
-A file needs `main`, `[assets]` or both. Every declared path resolves inside the file's directory. Asset and migration directories contain no links or special files. A binding is written in capitals, digits and underscores and ends with a capital or a digit, since the name of its database or bucket ends the same way. A Worker of static assets binds nothing, since it has no code to bind to.
+Constraints enforced on Worker files:
 
-Three things a Wrangler file would name are absent on purpose: the Worker's name, the account, and the id or name of a database or bucket. A file that cannot name a resource cannot reach another project's.
+- A Worker must declare `main`, `[assets]`, or both.
+- Every declared path (`main`, `assets.directory`, `migrations_dir`) must stay inside the `nextnode.toml` directory (no leading `/`, no `\`, no `..`), and after the build must resolve inside that directory with links resolved. Asset and migration directories must contain only regular files and directories.
+- Each `binding` must match uppercase letters, digits, and underscores, starting with an uppercase letter and ending with an uppercase letter or digit. Bindings must be unique across `d1_databases` and `r2_buckets` combined.
+- A static-only Worker (without `main`) cannot declare `d1_databases` or `r2_buckets`.
+- Worker name, Cloudflare account ID, database IDs/names, and bucket names are intentionally absent so no project file can target another project's resources.
+
+At release time, [src/domain/wrangler-config.ts](../src/domain/wrangler-config.ts) generates the full Wrangler configuration from the decoded declaration, the derived names, the provisioned D1 IDs, and the pre-bundled artifact (`no_bundle: true`, `find_additional_modules: true`, custom domain `routes` with `workers_dev: false` or `workers_dev: true` when no domain is declared, `preview_urls: false`, and `observability: { enabled: true }`).
 
 ## A package
 
@@ -76,26 +82,37 @@ Three things a Wrangler file would name are absent on purpose: the Worker's name
 access = "public"
 ```
 
-A file with `[package]` publishes the package of the `package.json` beside it and holds nothing else. Its name and version come from that manifest, and `access` is `public`: a release asks the registry without a credential whether the version exists, and a restricted package would answer that it has none. The packed manifest must not contain `publishConfig`, because the platform supplies the publishing configuration, and the tarball stays as `pnpm pack` writes it: plain paths under `package/`, with one `package/package.json`. A version is published once: a merge that keeps the version publishes nothing. The `latest` tag, which an install takes, only moves forward: a prerelease is published under `next`, and a version below the one `latest` names under the tag of its major line, `latest-1` for a `1.x` fix. What the package needs on the registry before its first release is in [deployment.md](deployment.md#setting-up-a-repository).
+A file with `[package]` publishes the package declared by the adjacent `package.json` and accepts no other top-level keys. That `package.json` must provide `name` and `version`. Only `access = "public"` is accepted because discovery queries the npm registry without credentials to check whether a version already exists, and a restricted package would appear absent.
+
+During release:
+
+- The packed tarball must stay in standard `pnpm pack` layout: plain paths under `package/` with exactly one `package/package.json` ([src/domain/packed-tarball.ts](../src/domain/packed-tarball.ts)).
+- The packed `package.json` must not contain `publishConfig`, because the platform supplies all publishing configuration, and its `name` and `version` must match the commit's `package.json`.
+- Each version is published once; a merge that does not bump `version` publishes nothing.
+- Distribution tags follow [src/domain/dist-tag.ts](../src/domain/dist-tag.ts): prereleases publish under `next`; stable versions at or above the current `latest` (or first stable release) publish under `latest`; stable versions below `latest` publish under their major line (`latest-<major>`).
+
+First-time npm workflow and Trusted Publishing setup are documented in [deployment.md](deployment.md#setting-up-a-repository).
 
 ## The names the platform derives
 
-| Thing                                                | Named                                                   |
-| ---------------------------------------------------- | ------------------------------------------------------- |
-| The deployable of a single package                   | After the repository                                    |
-| A deployable of a workspace                          | After the repository and the package, its scope dropped |
-| The Worker, the GitHub environment, the Pulumi stack | The deployable's name                                   |
-| A database or a bucket                               | After the deployable and the binding                    |
+| Resource                                           | Derived name                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Single-package deployable                          | `<repository>` (lowercase)                                                     |
+| Workspace deployable                               | `<repository>-<package-without-scope>` (lowercase, leading `@scope/` stripped) |
+| Worker, GitHub environment, Pulumi stack, artifact | The deployable's name                                                          |
+| D1 database or R2 bucket                           | `<deployable-name>-<binding>` (binding lowercased with `_` replaced by `-`)    |
 
-Names are lowercase and bounded in length, and a name that does not fit is refused with the thing to rename. Two packages whose names differ only by scope would derive one name, so the second is refused. Production keeps the bare name. An environment added to the platform later takes its own name as a suffix, so it renames nothing that already serves.
+Derived names use only lowercase letters, digits, and dashes and are capped at 63 characters (see [src/domain/deployable.ts](../src/domain/deployable.ts) and [src/domain/resources.ts](../src/domain/resources.ts)). Oversized names, two workspace packages that collapse to the same name after dropping scopes, and any R2 binding whose derived name matches the platform state bucket (`nextnode-ci-state`) are refused with an annotation on `nextnode.toml`.
+
+Production uses the bare deployable name. Any non-production environment added to the platform in the future takes its own name as a suffix so existing production names never change.
 
 ## What a project declares vs what the platform validates
 
-A project declares only its toolchain and scripts in `package.json` and its deployable shape in `nextnode.toml`. Every check runs against those declarations in stages before anything live is touched:
+Validation happens in stages before anything live changes:
 
-1. **Pull request (`Checks` Discover and `Deploy plan`)**: validates `package.json` (`packageManager`, `engines.node` in [src/domain/toolchain.ts](../src/domain/toolchain.ts)) before installing, and decodes every `nextnode.toml` strictly (`src/domain/nextnode-toml.ts`): unknown keys, missing required keys, out-of-directory paths, duplicate or malformed bindings, and bindings colliding with the state bucket fail with an annotation on the file naming the key and what to write.
-2. **Build (`Deploy` Build)**: runs the package's `build` script (when declared), bundles the Worker or packs the npm tarball, and refuses symlinks or special files in assets or migrations.
-3. **Release pre-flight (`deploy-verify` in [src/commands/deploy-verify.ts](../src/commands/deploy-verify.ts))**: runs before joining the tailnet or requesting credentials. Re-verifies the standing pull request, live default-branch tip, committed `nextnode.toml` and `package.json` via GitHub's API, and plain-file artifacts.
-4. **Live release (`deploy-release`)**: checks account-side invariants that only Cloudflare or npm can answer — a hostname already serving something else, a Worker name held by another repository or not handed over with its repository tag, atomic R2 ownership claims, packed tarball `name`/`version`/layout, and the post-upload HTTP health check.
+1. **Pull request (`Checks` Discover and `Deploy plan`)**: validates root `package.json` (`packageManager`, `engines.node` in [src/domain/toolchain.ts](../src/domain/toolchain.ts)) before installing, then strictly decodes every `nextnode.toml` ([src/domain/nextnode-toml.ts](../src/domain/nextnode-toml.ts)) and its resource plan ([src/domain/resources.ts](../src/domain/resources.ts)). Unknown keys, missing required fields, escaping paths, duplicate or malformed bindings, name collisions, and state-bucket collisions fail with file-scoped annotations.
+2. **Build (`Deploy` or `Publish npm packages` Build)**: runs the deployable's `build` script (when declared), bundles the Worker or packs the npm tarball, verifies every declared path resolves inside the deployable, and refuses symlinks or special files in assets and migrations.
+3. **Release pre-flight (`deploy-verify` in [src/commands/deploy-verify.ts](../src/commands/deploy-verify.ts))**: runs before joining the tailnet or requesting credentials. Re-verifies the standing pull request, the live default-branch tip, the committed `nextnode.toml` and `package.json` via GitHub's API, and that the downloaded artifact contains only regular files and directories.
+4. **Live release (`deploy-release`)**: checks account-side and registry invariants that only Cloudflare or npm can answer — hostname ownership and DNS conflicts, Worker handover tags, atomic R2 ownership claims, packed tarball layout and manifest match, and post-upload HTTP health.
 
-To catch binding and local configuration issues before opening a pull request, run `wrangler types --config nextnode.toml` and `wrangler dev --config nextnode.toml` alongside the project's declared check scripts.
+Run `wrangler types --config nextnode.toml` and `wrangler dev --config nextnode.toml` alongside the project's declared check scripts to catch local configuration issues before opening a pull request.
