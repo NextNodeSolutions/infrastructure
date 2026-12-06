@@ -5,7 +5,7 @@
   "scripts": {
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "lint": "oxlint",
+    "lint": "oxlint --type-aware",
     "prepare": "node .husky/install.mjs",
     "setup-npm": "node src/setup-npm.ts",
     "type-check": "tsc --noEmit"
@@ -24,6 +24,7 @@
     "lint-staged": "17.6.0",
     "oxfmt": "0.77.0",
     "oxlint": "1.92.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2"
   },
   "optionalDependencies": {

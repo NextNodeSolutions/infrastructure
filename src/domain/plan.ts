@@ -109,15 +109,11 @@ export function decodeCheckEntry(parsed: unknown, source: string): CheckEntry {
 export function decodeBuildPlan(parsed: unknown, source: string): BuildPlan {
 	const decode = decoder(message => new Error(`${source}: ${message}`))
 	const fields = decode.record(parsed, source)
-	const listed = fields.packages
-	if (
-		!Array.isArray(listed) ||
-		!listed.every(name => typeof name === 'string')
-	) {
+	if (!('packages' in fields)) {
 		throw new Error(`${source}: packages must be a list of names`)
 	}
 	return {
 		executor: decode.oneOf(fields, 'executor', EXECUTORS),
-		packages: listed,
+		packages: decode.strings(fields, 'packages'),
 	}
 }
