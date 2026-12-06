@@ -1,4 +1,10 @@
-import { BUILD_SCRIPT, declaredChecks, hasBuildScript } from './checks.ts'
+import {
+	AUDIT_LABEL,
+	BUILD_SCRIPT,
+	declaredChecks,
+	hasBuildScript,
+	repositoryChecks,
+} from './checks.ts'
 import { markdownTable } from './markdown-table.ts'
 
 import type { Executor } from './executor.ts'
@@ -8,6 +14,7 @@ import type { Selection } from './selection.ts'
 export type Discovery = {
 	readonly selection: Selection
 	readonly executor: Executor
+	readonly root: Package
 	readonly packages: readonly Package[]
 	readonly programRevision: string
 }
@@ -26,9 +33,19 @@ export function renderSummary(discovery: Discovery): string {
 		'',
 		...markdownTable(['Package', 'Directory', 'Checks'], rows),
 		'',
+		`Once for the whole repository: ${repositoryWide(discovery).join(', ')}.`,
+		'',
 		`Checks program at \`${discovery.programRevision}\`.`,
 		'',
 	].join('\n')
+}
+
+function repositoryWide(discovery: Discovery): readonly string[] {
+	const declared =
+		discovery.executor === 'single'
+			? []
+			: repositoryChecks(discovery.root.scripts)
+	return [...declared.map(check => check.label), AUDIT_LABEL]
 }
 
 function checkNames(scripts: readonly string[]): string {

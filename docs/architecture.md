@@ -79,12 +79,13 @@ sequenceDiagram
             P->>N: run pnpm at the declared version, listing the selected packages
             P->>R: read the manifest of each selected package
         end
+        P->>P: add the root's checks of the whole repository, and the audit
         P->>G: outputs with the Node major, the matrix and the build plan
         P->>G: summary with the selection and its reason, the packages, the program's revision
     end
 ```
 
-The outputs are the contract between the jobs: the Node major the other jobs install, the matrix as a JSON list, and the build plan as a JSON object or nothing. Each matrix entry and the build plan carry the executor they run through. Each is one line, so a project value with a line break is refused rather than written.
+The outputs are the contract between the jobs: the Node major the other jobs install, the matrix as a JSON list, and the build plan as a JSON object or nothing. A matrix entry says its kind: a script a package or the root declares, or the audit the platform runs. Each script entry and the build plan carry the executor they run through. Each is one line, so a project value with a line break is refused rather than written.
 
 #### Which packages run
 
@@ -102,7 +103,9 @@ Selection follows the package graph, never file paths. A change in a shared pack
 
 Root files invalidate everything. The root manifest, the lockfile, the workspace file, the root TypeScript configuration, the task runner file and `.npmrc` are read by every package, so a change to any of them selects every package. The list lives in the domain next to the selection rule.
 
-Two kinds of change are filtered out of the diff: Markdown files never select a package, and a change that only touches test files selects the package but not its dependents. When nothing is selected, the matrix is empty, no check job starts and the run is green.
+Two kinds of change are filtered out of the diff: Markdown files never select a package, and a change that only touches test files selects the package but not its dependents.
+
+Selection applies to packages only. A check of the whole repository, which a workspace root declares, and the security audit are in the matrix of every run, whatever changed: the first covers every package, and the second depends on the advisories known that day as much as on the lockfile. The matrix is empty only for a repository without a manifest.
 
 ### Check and Build
 
@@ -114,8 +117,13 @@ sequenceDiagram
     participant R as Project checkout
     J->>J: set up pnpm at the declared version, then the project's Node with the dependency cache
     J->>P: run with the matrix entry, or the build plan, as one variable
-    P->>R: install, frozen to the lockfile
-    P->>R: the executor's commands for the package and the script
+    alt a script
+        P->>R: install, frozen to the lockfile
+        P->>R: the executor's commands for the package and the script
+    else the audit
+        P->>P: copy the lockfile beside an empty manifest, in the scratch directory
+        P->>P: audit that copy, nothing installed
+    end
 ```
 
 | Repository                  | Executor  | What runs before the script                                            |
@@ -124,7 +132,7 @@ sequenceDiagram
 | Workspace                   | pnpm      | `build` of the package's workspace dependencies, when they declare one |
 | Workspace with `turbo.json` | Turborepo | What `dependsOn` says, with Turborepo's cache                          |
 
-The build job runs the same way for the selected packages that declare a build, in dependency order. Every command is an argument array handed to a child process: no shell ever reads a package name or a script name.
+A check the workspace root declares runs from the root with nothing built first, so its script builds what it needs. The build job runs the same way as a package's check for the selected packages that declare a build, in dependency order. Every command is an argument array handed to a child process: no shell ever reads a package name or a script name.
 
 ### What a failure leaves
 
@@ -134,7 +142,9 @@ The build job runs the same way for the selected packages that declare a build, 
 | A check failed                                                | Its status is red, the other checks finish, Build is skipped.                                        |
 | The build failed                                              | The Build status is red.                                                                             |
 | A newer push                                                  | The older run is cancelled and reads as such.                                                        |
-| Nothing to check, or nothing selected                         | Discover is green, no other job runs, the summary says why.                                          |
+| No manifest                                                   | Discover is green, no other job runs, the summary says why.                                          |
+| A dependency has a high or critical advisory                  | The Security audit status is red and lists each advisory with its patched version.                   |
+| No lockfile                                                   | The Security audit fails with an annotation on `pnpm-lock.yaml`.                                     |
 | The program itself fails                                      | The job fails with an annotation carrying the error, and the step log shows the command that failed. |
 
 ## Deployments
@@ -150,3 +160,10 @@ This is the boundary of `Checks`. The deploy workflows keep it for every job tha
 | The job, with the read-only repository token GitHub gives every run | The project's code, its dependencies and their lifecycle scripts, its `.npmrc`, its workspace file, its package names and scripts |
 
 The token is never written into either checkout and never referenced by a step. What the project controls travels one of three ways: as JSON that a decoder turns into a typed value, as an element of an argument array that a child process receives, or as a variable the workflow sets from a matrix entry or an output. No shell reads any of it. The program spawns processes without one, and the one `run` line of a job names no project value. The two line protocols GitHub parses, outputs and workflow commands, go through one adapter that refuses a line break in an output and escapes the text of an annotation.
+
+The audit is the one check whose verdict the project must not shape, so it never runs in the project tree. It reads one committed file, the lockfile, copied into a fresh directory of the runner's scratch space before anything of the project has run in that job.
+
+| Guarantee                                     | Probe, run through the `check` command with the audit entry                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| A project cannot silence an advisory          | A manifest that lists the advisories of its lockfile under `pnpm.auditConfig.ignoreGhsas`: the audit still fails on them. |
+| A project cannot choose who answers the audit | An `.npmrc` whose `registry` answers nothing: the audit still reports the lockfile's advisories.                          |

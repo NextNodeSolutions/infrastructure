@@ -1,4 +1,9 @@
-import { declaredChecks, hasBuildScript } from './checks.ts'
+import {
+	AUDIT_LABEL,
+	declaredChecks,
+	hasBuildScript,
+	repositoryChecks,
+} from './checks.ts'
 import { decoder } from './decode.ts'
 import { EXECUTORS } from './executor.ts'
 
@@ -10,12 +15,22 @@ export type Package = {
 	readonly scripts: readonly string[]
 }
 
-export type CheckEntry = {
+export type ScriptCheck = {
+	readonly kind: 'script'
 	readonly name: string
 	readonly package: string
 	readonly script: string
 	readonly executor: Executor
 }
+
+export type AuditCheck = {
+	readonly kind: 'audit'
+	readonly name: string
+}
+
+export type CheckEntry = ScriptCheck | AuditCheck
+
+const CHECK_KINDS = ['script', 'audit'] as const
 
 export type BuildPlan = {
 	readonly executor: Executor
@@ -27,12 +42,13 @@ export type Plan = {
 	readonly build: BuildPlan | undefined
 }
 
-export function planFor(
+function packageChecks(
 	packages: readonly Package[],
 	executor: Executor,
-): Plan {
-	const checks = packages.flatMap(member =>
+): readonly ScriptCheck[] {
+	return packages.flatMap(member =>
 		declaredChecks(member.scripts).map(check => ({
+			kind: 'script' as const,
 			name:
 				executor === 'single'
 					? check.label
@@ -42,11 +58,35 @@ export function planFor(
 			executor,
 		})),
 	)
+}
+
+// A single package is its own root, so its scripts are already its checks. A workspace
+// root runs its script from the root itself, with no package of the graph built first.
+function rootChecks(root: Package, executor: Executor): readonly ScriptCheck[] {
+	if (executor === 'single') return []
+	return repositoryChecks(root.scripts).map(check => ({
+		kind: 'script' as const,
+		name: check.label,
+		package: root.name,
+		script: check.script,
+		executor: 'single' as const,
+	}))
+}
+
+export function planFor(
+	root: Package,
+	packages: readonly Package[],
+	executor: Executor,
+): Plan {
 	const building = packages
 		.filter(member => hasBuildScript(member.scripts))
 		.map(member => member.name)
 	return {
-		checks,
+		checks: [
+			...packageChecks(packages, executor),
+			...rootChecks(root, executor),
+			{ kind: 'audit', name: AUDIT_LABEL },
+		],
 		build: building.length ? { executor, packages: building } : undefined,
 	}
 }
@@ -54,8 +94,12 @@ export function planFor(
 export function decodeCheckEntry(parsed: unknown, source: string): CheckEntry {
 	const decode = decoder(message => new Error(`${source}: ${message}`))
 	const fields = decode.record(parsed, source)
+	const kind = decode.oneOf(fields, 'kind', CHECK_KINDS)
+	const name = decode.string(fields, 'name')
+	if (kind === 'audit') return { kind, name }
 	return {
-		name: decode.string(fields, 'name'),
+		kind,
+		name,
 		package: decode.string(fields, 'package'),
 		script: decode.string(fields, 'script'),
 		executor: decode.oneOf(fields, 'executor', EXECUTORS),

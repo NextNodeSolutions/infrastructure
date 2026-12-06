@@ -2,7 +2,7 @@
 
 The checks and deployments of NextNode projects run here. `Checks` verifies a pull request. `Deploy plan` says what its merge would deploy. `Deploy` deploys the default branch after the merge. A package repository calls the shared `publish-npm.yml` from its own `deploy.yml` so npm sees the package repository's GitHub identity.
 
-The repository is two things. Workflow files that say when a run starts, which jobs exist and what each may touch. And a TypeScript program that makes every decision: what the project declares, which packages a change reaches, which command a check runs, what a merge deploys and where. Each job fetches the program at the workflow's own commit and runs it with Node, with no build. The workflows carry no list of projects, packages, checks or deployments: the program reads the repository it runs in, so the same files serve a single package, a pnpm workspace with many packages, and a repository that holds no JavaScript at all.
+The repository is two things. Workflow files that say when a run starts, which jobs exist and what each may touch. And a TypeScript program that makes every decision: what the project declares, what the platform runs in every repository, which packages a change reaches, which command a check runs, what a merge deploys and where. Each job fetches the program at the workflow's own commit and runs it with Node, with no build. The workflows carry no list of projects, packages, checks or deployments: the program reads the repository it runs in, so the same files serve a single package, a pnpm workspace with many packages, and a repository that holds no JavaScript at all.
 
 ## What the checks do
 
@@ -11,11 +11,10 @@ stateDiagram-v2
     [*] --> Discover
     Discover --> Done: no package.json
     Discover --> Refused: manifest incomplete
-    Discover --> Checks: at least one check selected
-    Discover --> Done: nothing selected
+    Discover --> Checks: a package.json
     state Checks {
         direction LR
-        Check: one job per package and script
+        Check: one job per package and script, and one for the audit
     }
     Checks --> Build: every check passed and a package declares build
     Checks --> Done: every check passed, no build
@@ -27,10 +26,10 @@ stateDiagram-v2
     Done --> [*]
 ```
 
-1. **Discover** checks out the project with full history, reads the root `package.json`, decides which packages are concerned, and emits one matrix entry per package and declared script. Its job summary says what was selected and why, and names the revision of the program that decided.
+1. **Discover** checks out the project with full history, reads the root `package.json`, decides which packages are concerned, and emits one matrix entry per package and declared script, one per check the workspace root declares for the whole repository, and one for the security audit. Its job summary says what was selected and why, and names the revision of the program that decided.
 2. **Check** runs each matrix entry as its own job, in parallel, each reported as its own status on the pull request. One failure never stops the others.
 3. **Build** runs once every check passed, for the selected packages that declare a `build` script, in dependency order.
-4. The run's conclusion is what the ruleset reads: a failed check or build blocks the merge, a repository with nothing to check merges freely.
+4. The run's conclusion is what the ruleset reads: a failed check or build blocks the merge, a repository without a `package.json` merges freely.
 
 A new push to the pull request cancels the run in progress. A run another workflow started, such as a release, keeps that workflow's event and is not cancelled. How each job works, which packages a change selects and what a failure leaves are in [docs/architecture.md](docs/architecture.md).
 
@@ -91,9 +90,20 @@ The scripts the workflow knows, and the status each one produces on the pull req
 | `test:unit`        | Unit tests                      |
 | `test:integration` | Integration tests               |
 | `test:e2e`         | End-to-end tests                |
+| `proof:check`      | Proofs                          |
 | `build`            | Build, after every check passed |
 
-In a workspace the status carries the package name, as `Lint (@scope/name)`, and the workspace root's own scripts are not checks: each package declares what checks it.
+A single package and a workspace are both served. In a workspace each package declares what checks it, and the status carries the package name, as `Lint (@scope/name)`. The root's own scripts drive the packages and are not checks, with one exception: a check of the whole repository, which the root declares and which runs once, from the root, on every pull request. `proof:check` is one, so proofs can sit beside one package or cover the repository.
+
+## What the platform runs in every repository
+
+Some checks need nothing a project wrote, so the program runs them itself and no repository declares, forgets or weakens them.
+
+| Check          | What runs                                                                   | Fails when                                               |
+| -------------- | --------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Security audit | `pnpm audit` on the lockfile alone, outside the project's own configuration | A dependency has a known advisory rated high or critical |
+
+A red audit is repaired in the repository: update the dependency, or force the patched version with a pnpm override. The audit reads no ignore list. An advisory published after a pull request opened turns it red without any change to it, which is the point: the default branch has the same advisory.
 
 To be deployed, a project adds one file and nothing else: a `nextnode.toml` at its root, or beside the `package.json` of each package of a workspace that deploys.
 

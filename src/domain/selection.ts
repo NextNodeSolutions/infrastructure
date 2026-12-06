@@ -1,9 +1,9 @@
-import { TURBO_FILE, WORKSPACE_FILE } from './executor.ts'
+import { LOCK_FILE, TURBO_FILE, WORKSPACE_FILE } from './executor.ts'
 import { MANIFEST_FILE } from './manifest.ts'
 
 export const ROOT_FILES: readonly string[] = [
 	MANIFEST_FILE,
-	'pnpm-lock.yaml',
+	LOCK_FILE,
 	WORKSPACE_FILE,
 	'tsconfig.json',
 	TURBO_FILE,
