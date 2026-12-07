@@ -34,14 +34,13 @@ const BUCKET_TYPE = 'cloudflare:index/r2Bucket:R2Bucket'
 export function bucketAccessOf(
 	plan: Pick<StoragePlan, 'credentials' | 'buckets'> & {
 		readonly bucketAccess: boolean
+		readonly postgres: boolean
 	},
 ): readonly BucketAccess[] {
-	const application = plan.buckets.filter(
-		bucket => bucket.binding !== POSTGRES_BACKUP_BUCKET,
-	)
-	const backups = plan.buckets.filter(
-		bucket => bucket.binding === POSTGRES_BACKUP_BUCKET,
-	)
+	const isBackup = (bucket: NamedResource): boolean =>
+		plan.postgres && bucket.binding === POSTGRES_BACKUP_BUCKET
+	const application = plan.buckets.filter(bucket => !isBackup(bucket))
+	const backups = plan.buckets.filter(isBackup)
 	const scopes = [
 		...(plan.bucketAccess
 			? [{ purpose: 'application', buckets: application } as const]

@@ -52,6 +52,7 @@ export function resourcePlan(
 	const bindings = declaration.buckets.map(bucket => bucket.binding)
 	if (
 		declaration.kind === 'hetzner' &&
+		declaration.postgres &&
 		bindings.includes(POSTGRES_BACKUP_BUCKET)
 	)
 		throw refusal(
