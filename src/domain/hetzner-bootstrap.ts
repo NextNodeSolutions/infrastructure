@@ -6,8 +6,13 @@ import {
 
 const BASE = '/var/lib/nextnode'
 const UBUNTU_SNAPSHOT = '20261207T000000Z'
-const DOCKER_PACKAGES =
-	'docker.io=29.1.3-0ubuntu3~24.04.2 docker-compose-v2=2.40.3+ds1-0ubuntu1~24.04.1'
+const SNAPSHOT_SOURCES = '/etc/apt/nextnode-ubuntu.sources'
+const UBUNTU_SOURCES = `Types: deb
+URIs: http://archive.ubuntu.com/ubuntu
+Suites: noble noble-updates noble-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+`
 const ARCHIVE = `tailscale_${TAILSCALE_VERSION}_amd64`
 const DAEMON = `[Unit]
 Description=Tailscale node agent
@@ -55,8 +60,11 @@ function initialize(hostname: string): string {
 	return `#!/bin/sh
 set -eu
 umask 077
-apt-get -o APT::Update::Error-Mode=any update --snapshot '${UBUNTU_SNAPSHOT}'
-DEBIAN_FRONTEND=noninteractive apt-get install --yes --snapshot '${UBUNTU_SNAPSHOT}' ${DOCKER_PACKAGES} curl
+snapshot_apt() {
+  apt-get -o Dir::Etc::sourcelist=${SNAPSHOT_SOURCES} -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 --snapshot '${UBUNTU_SNAPSHOT}' "$@"
+}
+snapshot_apt -o APT::Update::Error-Mode=any update
+DEBIAN_FRONTEND=noninteractive snapshot_apt install --yes docker.io docker-compose-v2 curl
 install -d -m 0700 ${BASE}/caddy/config ${BASE}/caddy/run ${BASE}/apps
 install -m 0600 /root/nextnode-caddyfile ${BASE}/caddy/config/Caddyfile
 curl --fail --silent --show-error --location --max-time 120 https://pkgs.tailscale.com/stable/${ARCHIVE}.tgz -o /root/tailscale.tgz
@@ -95,6 +103,7 @@ export function cloudInit(
 	const files = [
 		file('/root/nextnode-join', '0600', key),
 		file('/root/nextnode-caddyfile', '0600', INITIAL_CADDYFILE),
+		file(SNAPSHOT_SOURCES, '0644', UBUNTU_SOURCES),
 		file('/usr/local/sbin/nextnode-release', '0700', hostProgram),
 		file('/usr/local/sbin/nextnode-init', '0700', initialize(hostname)),
 		file('/usr/local/sbin/nextnode-firewall', '0700', HOST_FIREWALL),
