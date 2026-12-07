@@ -5,6 +5,9 @@ import {
 } from './hetzner-platform.ts'
 
 const BASE = '/var/lib/nextnode'
+const UBUNTU_SNAPSHOT = '20261207T000000Z'
+const DOCKER_PACKAGES =
+	'docker.io=29.1.3-0ubuntu3~24.04.2 docker-compose-v2=2.40.3+ds1-0ubuntu1~24.04.1'
 const ARCHIVE = `tailscale_${TAILSCALE_VERSION}_amd64`
 const DAEMON = `[Unit]
 Description=Tailscale node agent
@@ -52,6 +55,8 @@ function initialize(hostname: string): string {
 	return `#!/bin/sh
 set -eu
 umask 077
+apt-get -o APT::Update::Error-Mode=any update --snapshot '${UBUNTU_SNAPSHOT}'
+DEBIAN_FRONTEND=noninteractive apt-get install --yes --snapshot '${UBUNTU_SNAPSHOT}' ${DOCKER_PACKAGES} curl
 install -d -m 0700 ${BASE}/caddy/config ${BASE}/caddy/run ${BASE}/apps
 install -m 0600 /root/nextnode-caddyfile ${BASE}/caddy/config/Caddyfile
 curl --fail --silent --show-error --location --max-time 120 https://pkgs.tailscale.com/stable/${ARCHIVE}.tgz -o /root/tailscale.tgz
@@ -107,12 +112,6 @@ export function cloudInit(
 		file('/etc/nextnode-challenge', '0600', challenge),
 	]
 	return `#cloud-config\n${JSON.stringify({
-		package_update: true,
-		packages: [
-			['docker.io', '29.1.3-0ubuntu3~24.04.2'],
-			['docker-compose-v2', '2.40.3+ds1-0ubuntu1~24.04.1'],
-			'curl',
-		],
 		ssh_pwauth: false,
 		disable_root: true,
 		users: [{ name: 'deploy', shell: '/bin/bash', lock_passwd: true }],
