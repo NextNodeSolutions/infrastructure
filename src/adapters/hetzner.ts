@@ -78,8 +78,7 @@ function decodeVps(
 		)
 	}
 	const type = decode.record(server.server_type, 'server type')
-	const datacenter = decode.record(server.datacenter, 'server datacenter')
-	const location = decode.record(datacenter.location, 'server location')
+	const location = decode.record(server.location, 'server location')
 	const protection = decode.record(server.protection, 'server protection')
 	if (
 		type.name !== assignment.serverType ||
