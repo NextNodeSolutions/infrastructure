@@ -57,11 +57,12 @@ const BACKUP_SERVICE = `[Unit]
 Description=Back up NextNode PostgreSQL applications
 Requires=docker.service
 After=docker.service
+ConditionPathExists=${BASE}/ready
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/nextnode-release backup
-TimeoutStartSec=30min
+TimeoutStartSec=infinity
 `
 
 const BACKUP_TIMER = `[Unit]
@@ -100,8 +101,8 @@ systemctl enable --now docker nextnode-firewall tailscaled
 rm /root/nextnode-join
 /usr/bin/docker network create nextnode-proxy
 /usr/bin/docker run --detach --restart unless-stopped --name nextnode-caddy --network nextnode-proxy --publish 0.0.0.0:80:80 --publish 0.0.0.0:443:443 --mount type=bind,src=${BASE}/caddy/config,dst=/etc/caddy,readonly --mount type=bind,src=${BASE}/caddy/run,dst=/run/nextnode --volume nextnode-caddy-data:/data '${CADDY_IMAGE}'
-touch ${BASE}/ready
 systemctl enable --now nextnode-backup.timer
+touch ${BASE}/ready
 `
 }
 

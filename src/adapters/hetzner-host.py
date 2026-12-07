@@ -31,6 +31,20 @@ POSTGRES_VOLUME = '/var/lib/postgresql'
 HOST_TRUST_BUNDLE = '/etc/ssl/certs/ca-certificates.crt'
 WALG_URL = 'https://github.com/wal-g/wal-g/releases/download/v3.0.10/wal-g-pg-22.04-amd64'
 WALG_DIGEST = 'ef16ca5fc079feab65c79cfdb75d80ce0d84622a3ab25b1fd2c8a3b9f1e0d9e5'
+CLUSTER_ID = re.compile(r'[1-9][0-9]{0,19}\Z')
+CLUSTER_COMMAND = '''LC_ALL=C pg_controldata "$PGDATA" | awk '/^Database system identifier:/ { print $NF }' '''
+WALG_WRAPPER = f'''#!/bin/sh
+set -eu
+cluster=${{NEXTNODE_BACKUP_CLUSTER:-}}
+if [ -z "$cluster" ]; then
+    cluster=$({CLUSTER_COMMAND})
+fi
+case "$cluster" in
+    ''|*[!0-9]*) echo 'Missing PostgreSQL backup cluster identifier' >&2; exit 1 ;;
+esac
+export WALG_S3_PREFIX="${{WALG_S3_PREFIX}}/$cluster"
+exec /usr/local/bin/wal-g-bin "$@"
+'''
 POSTGRES_INIT = '''#!/bin/sh
 set -eu
 psql --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
@@ -251,8 +265,13 @@ def postgres_service(path, database):
     }
     if database['backups']:
         binary = wal_g_binary()
+        wrapper = path / 'wal-g'
+        write(wrapper, WALG_WRAPPER)
+        wrapper.chmod(0o755)
+        service['environment']['WALG_PREVENT_WAL_OVERWRITE'] = 'true'
         service['volumes'].extend([
-            f'{binary}:/usr/local/bin/wal-g:ro',
+            f'{binary}:/usr/local/bin/wal-g-bin:ro',
+            f'{wrapper}:/usr/local/bin/wal-g:ro',
             f'{HOST_TRUST_BUNDLE}:{HOST_TRUST_BUNDLE}:ro',
         ])
         service['command'] = [
@@ -275,10 +294,20 @@ def active_backup_config(path):
 
 
 @contextmanager
-def release_lock():
-    with (ROOT / 'release.lock').open('a', encoding='utf-8') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+def release_lock(path, flags=fcntl.LOCK_EX):
+    with path.open('a', encoding='utf-8') as lock:
+        try:
+            fcntl.flock(lock, flags)
+        except BlockingIOError as error:
+            raise RuntimeError(f'{path.parent.name} already has a release or PostgreSQL backup in progress') from error
         yield
+
+
+def postgres_cluster(path):
+    cluster = compose(path, 'exec', '-T', '--user', 'postgres', 'postgres', 'sh', '-ec', CLUSTER_COMMAND)
+    if not CLUSTER_ID.fullmatch(cluster):
+        raise RuntimeError(f'{path.name} did not return a PostgreSQL system identifier')
+    return cluster
 
 
 def backup_postgres(path):
@@ -286,15 +315,15 @@ def backup_postgres(path):
         return
     if (path / 'pending.json').exists():
         raise RuntimeError(f'{path.name} has an unfinished release')
-    command = ('exec', '-T', '--user', 'postgres', 'postgres')
-    compose(path, *command, 'sh', '-ec', 'exec wal-g backup-push "$PGDATA" --wait-for-archive', timeout=900)
-    compose(path, *command, 'sh', '-ec', '''
+    command = ('exec', '-T', '--user', 'postgres', 'postgres', 'timeout', '--kill-after=10s', '14m', 'sh', '-ec')
+    compose(path, *command, 'exec wal-g backup-push "$PGDATA" --wait-for-archive', timeout=900)
+    compose(path, *command, '''
         dump=$(mktemp)
         trap 'rm -f -- "$dump"' EXIT
         pg_dump --format=custom --dbname=nextnode --file="$dump"
         wal-g st put "$dump" "dumps/$(date -u +%Y%m%dT%H%M%SZ).dump"
     ''', timeout=900)
-    print(f'{path.name}: uploaded physical and logical backups', flush=True)
+    print(f'{path.name}: uploaded physical and logical backups for cluster {postgres_cluster(path)}', flush=True)
 
 
 def backup_applications():
@@ -303,7 +332,7 @@ def backup_applications():
         if not PROJECT.fullmatch(path.name):
             continue
         try:
-            with release_lock():
+            with release_lock(path / 'postgres.lock'):
                 backup_postgres(path)
         except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as error:
             failures.append(f'{path.name}: {error}')
@@ -311,15 +340,20 @@ def backup_applications():
         raise RuntimeError('; '.join(failures))
 
 
-def restore_backup(project):
+def restore_backup(project, cluster=None):
     if not PROJECT.fullmatch(project):
         raise RuntimeError('invalid application for PostgreSQL restore')
-    database = active_backup_config(ROOT / 'apps' / project)
+    source = ROOT / 'apps' / project
+    database = active_backup_config(source)
     if not database:
         raise RuntimeError(f'{project} has no active PostgreSQL backup configuration')
+    cluster = cluster or postgres_cluster(source)
+    if not CLUSTER_ID.fullmatch(cluster):
+        raise RuntimeError('invalid PostgreSQL system identifier')
     path = ROOT / f'restore-{uuid4().hex}'
     path.mkdir()
     service = postgres_service(path, database)
+    service['environment']['NEXTNODE_BACKUP_CLUSTER'] = cluster
     service['command'] = ['postgres', '-c', 'archive_mode=off']
     service['restart'] = 'no'
     write(path / 'compose.json', json.dumps({
@@ -333,7 +367,14 @@ def restore_backup(project):
         touch "$PGDATA/recovery.signal"
     ''', timeout=900)
     start_postgres(path)
-    print(f'{path.name}: PostgreSQL accepts connections on its private Compose network')
+    for attempt in range(60):
+        recovery = compose(path, 'exec', '-T', '--user', 'postgres', 'postgres',
+                           'psql', '-XAt', '--dbname=nextnode', '--command=SELECT pg_is_in_recovery()')
+        if recovery == 'f':
+            print(f'{path.name}: WAL replay finished on its private Compose network')
+            return
+        time.sleep(2)
+    raise RuntimeError(f'{path.name}: WAL replay did not finish')
 
 
 def apply(path, request, first=False):
@@ -395,6 +436,13 @@ def release(request):
         raise RuntimeError('invalid platform application or revision')
     path = ROOT / 'apps' / project
     path.mkdir(exist_ok=True)
+    with release_lock(path / 'postgres.lock', fcntl.LOCK_EX | fcntl.LOCK_NB):
+        with release_lock(ROOT / 'release.lock'):
+            return apply_release(path, request)
+
+
+def apply_release(path, request):
+    revision = request['revision']
     active = path / 'active.json'
     pending = path / 'pending.json'
     previous = record(active)
@@ -425,9 +473,8 @@ def main():
         case ['backup']:
             backup_applications()
             return
-        case ['restore-backup', project]:
-            with release_lock():
-                restore_backup(project)
+        case ['restore-backup', project, *cluster] if len(cluster) <= 1:
+            restore_backup(project, *cluster)
             return
         case []:
             pass
@@ -435,19 +482,19 @@ def main():
             raise RuntimeError('unknown operator command')
     proof = hashlib.sha256(Path('/etc/nextnode-challenge').read_bytes()).hexdigest()
     print(proof, flush=True)
-    with release_lock():
-        request = json.loads(sys.stdin.buffer.readline())
-        match request['action']:
-            case 'ready':
-                result = {'ready': True, 'programDigest': sha256_of(Path(__file__))}
-            case 'image':
+    request = json.loads(sys.stdin.buffer.readline())
+    match request['action']:
+        case 'ready':
+            result = {'ready': True, 'programDigest': sha256_of(Path(__file__))}
+        case 'image':
+            with release_lock(ROOT / 'release.lock'):
                 load_image(request)
-                result = {'loaded': request['localReference']}
-            case 'release':
-                result = release(request)
-            case _:
-                raise RuntimeError('unknown platform release operation')
-        print(json.dumps(result), flush=True)
+            result = {'loaded': request['localReference']}
+        case 'release':
+            result = release(request)
+        case _:
+            raise RuntimeError('unknown platform release operation')
+    print(json.dumps(result), flush=True)
 
 
 if __name__ == '__main__':
