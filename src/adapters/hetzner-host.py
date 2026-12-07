@@ -25,11 +25,23 @@ REVISION = re.compile(r'[a-f0-9]{40}\Z')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}\Z')
 IMAGE = re.compile(r'nextnode/app-[0-9]+-[a-z0-9-]+-[a-z0-9-]+:sha-[a-f0-9]{64}\Z')
 REGISTRY_IMAGE = re.compile(r'ghcr\.io/[a-z0-9_./-]+:i-was-a-digest\Z')
+POSTGRES_IMAGE = 'postgres:18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382'
+POSTGRES_VOLUME = '/var/lib/postgresql'
+WALG_URL = 'https://github.com/wal-g/wal-g/releases/download/v3.0.10/wal-g-pg-22.04-amd64'
+WALG_DIGEST = 'ef16ca5fc079feab65c79cfdb75d80ce0d84622a3ab25b1fd2c8a3b9f1e0d9e5'
+POSTGRES_INIT = '''#!/bin/sh
+set -eu
+psql --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
+\\getenv app_password NEXTNODE_DATABASE_PASSWORD
+CREATE ROLE nextnode LOGIN PASSWORD :'app_password';
+ALTER DATABASE nextnode OWNER TO nextnode;
+SQL
+'''
 
 
-def run(*command, input_file=None):
+def run(*command, input_file=None, timeout=300):
     result = subprocess.run(command, stdin=input_file, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, check=False, timeout=300)
+                            stderr=subprocess.PIPE, check=False, timeout=timeout)
     if result.returncode:
         raise RuntimeError(f'{" ".join(command[:3])} failed (exit {result.returncode})')
     return result.stdout.decode().strip()
@@ -47,9 +59,9 @@ def record(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def compose(path, *command):
+def compose(path, *command, timeout=300):
     return run('/usr/bin/docker', 'compose', '--env-file', '/dev/null',
-               '--file', str(path / 'compose.json'), *command)
+               '--file', str(path / 'compose.json'), *command, timeout=timeout)
 
 
 def verify_image_archive(archive, digest, source):
@@ -99,6 +111,10 @@ def service_alias(path, service):
     return 'service-' + hashlib.sha256(name.encode()).hexdigest()[:32]
 
 
+def environment_of(environment):
+    return {name: value.replace('$', '$$') for name, value in environment.items()}
+
+
 def compose_service(service, alias):
     return {
         'image': service['image'],
@@ -107,9 +123,7 @@ def compose_service(service, alias):
         'cap_drop': ['ALL'],
         'security_opt': ['no-new-privileges:true'],
         'networks': {'default': {'aliases': [alias]}},
-        'environment': {
-            name: value.replace('$', '$$') for name, value in service['environment'].items()
-        },
+        'environment': environment_of(service['environment']),
     }
 
 
@@ -193,6 +207,124 @@ def route_lines(path, revision, route, upstream):
     return lines
 
 
+def wal_g_binary():
+    binary = ROOT / f'wal-g-{WALG_DIGEST}'
+    if binary.exists():
+        with binary.open('rb') as program:
+            if hashlib.file_digest(program, 'sha256').hexdigest() != WALG_DIGEST:
+                raise RuntimeError('installed WAL-G checksum differs from the release program')
+        return binary
+    with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        download = Path(directory) / 'wal-g'
+        with urllib.request.urlopen(WALG_URL, timeout=30) as response, download.open('wb') as output:
+            shutil.copyfileobj(response, output)
+        with download.open('rb') as program:
+            if hashlib.file_digest(program, 'sha256').hexdigest() != WALG_DIGEST:
+                raise RuntimeError('downloaded WAL-G checksum differs from the release program')
+        download.chmod(0o755)
+        os.replace(download, binary)
+    return binary
+
+
+def postgres_service(path, database):
+    setup = path / 'postgres-init.sh'
+    write(setup, POSTGRES_INIT)
+    setup.chmod(0o755)
+    service = {
+        'image': POSTGRES_IMAGE,
+        'restart': 'unless-stopped',
+        'security_opt': ['no-new-privileges:true'],
+        'environment': environment_of(database['environment']),
+        'volumes': [
+            f'postgres:{POSTGRES_VOLUME}',
+            f'{setup}:/docker-entrypoint-initdb.d/nextnode.sh:ro',
+        ],
+    }
+    if database['backups']:
+        binary = wal_g_binary()
+        service['volumes'].append(f'{binary}:/usr/local/bin/wal-g:ro')
+        service['command'] = [
+            'postgres', '-c', 'archive_mode=on', '-c', 'archive_timeout=60',
+            '-c', 'archive_command=wal-g wal-push %p',
+        ]
+    return service
+
+
+def start_postgres(path):
+    compose(path, 'up', '--detach', '--no-deps', 'postgres')
+    deadline = time.monotonic() + 90
+    while True:
+        result = subprocess.run(
+            ['/usr/bin/docker', 'compose', '--env-file', '/dev/null',
+             '--file', str(path / 'compose.json'), 'exec', '-T', 'postgres',
+             'pg_isready', '--host', '127.0.0.1', '--username', 'postgres', '--dbname', 'nextnode'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False, timeout=10,
+        )
+        if result.returncode == 0:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'PostgreSQL for {path.name} did not become ready: {result.stderr.decode().strip()}')
+        time.sleep(2)
+
+
+def backup_postgres(path):
+    previous = record(path / 'active.json')
+    if not previous or not (previous.get('postgres') or {}).get('backups'):
+        return
+    if (path / 'pending.json').exists():
+        raise RuntimeError(f'{path.name} has an unfinished release')
+    command = ('exec', '-T', '--user', 'postgres', 'postgres')
+    compose(path, *command, 'sh', '-ec', 'exec wal-g backup-push "$PGDATA" --wait-for-archive', timeout=900)
+    compose(path, *command, 'sh', '-ec', '''
+        dump=$(mktemp)
+        trap 'rm -f -- "$dump"' EXIT
+        pg_dump --format=custom --dbname=nextnode --file="$dump"
+        wal-g st put "$dump" "dumps/$(date -u +%Y%m%dT%H%M%SZ).dump"
+    ''', timeout=900)
+    print(f'{path.name}: uploaded physical and logical backups', flush=True)
+
+
+def backup_applications():
+    failures = []
+    for path in sorted((ROOT / 'apps').iterdir()):
+        if not PROJECT.fullmatch(path.name):
+            continue
+        try:
+            with (ROOT / 'release.lock').open('a', encoding='utf-8') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                backup_postgres(path)
+        except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as error:
+            failures.append(f'{path.name}: {error}')
+    if failures:
+        raise RuntimeError('; '.join(failures))
+
+
+def restore_backup(project):
+    if not PROJECT.fullmatch(project):
+        raise RuntimeError('invalid application for PostgreSQL restore')
+    source = record(ROOT / 'apps' / project / 'active.json')
+    database = source.get('postgres') if source else None
+    if not database or not database['backups']:
+        raise RuntimeError(f'{project} has no active PostgreSQL backup configuration')
+    path = ROOT / f'restore-{uuid4().hex}'
+    path.mkdir()
+    service = postgres_service(path, database)
+    service['command'] = ['postgres', '-c', 'archive_mode=off']
+    service['restart'] = 'no'
+    write(path / 'compose.json', json.dumps({
+        'name': path.name, 'services': {'postgres': service}, 'volumes': {'postgres': {}},
+    }))
+    print(f'Restoring PostgreSQL into isolated project {path.name}', flush=True)
+    compose(path, 'run', '--rm', '--no-deps', '--entrypoint', '/bin/sh', 'postgres', '-ec', '''
+        install -d -o postgres -g postgres -m 0700 "$PGDATA"
+        gosu postgres wal-g backup-fetch "$PGDATA" LATEST
+        printf "\\nrestore_command = 'wal-g wal-fetch %%f %%p'\\n" >> "$PGDATA/postgresql.auto.conf"
+        touch "$PGDATA/recovery.signal"
+    ''', timeout=900)
+    start_postgres(path)
+    print(f'{path.name}: PostgreSQL accepts connections on its private Compose network')
+
+
 def apply(path, request, first=False):
     revision = request['revision']
     services = request['services']
@@ -200,7 +332,13 @@ def apply(path, request, first=False):
         service['name']: compose_service(service, service_alias(path, service['name']))
         for service in services
     }}
+    database = request.get('postgres')
+    if database:
+        configuration['services']['postgres'] = postgres_service(path, database)
+        configuration['volumes'] = {'postgres': {}}
     write(path / 'compose.json', json.dumps(configuration))
+    if database:
+        start_postgres(path)
     routes = []
     lines = []
     for service in services:
@@ -272,6 +410,19 @@ def main():
     os.umask(0o077)
     if not (ROOT / 'ready').is_file():
         raise RuntimeError('VPS bootstrap is not ready')
+    match sys.argv[1:]:
+        case ['backup']:
+            backup_applications()
+            return
+        case ['restore-backup', project]:
+            with (ROOT / 'release.lock').open('a', encoding='utf-8') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                restore_backup(project)
+            return
+        case []:
+            pass
+        case _:
+            raise RuntimeError('unknown operator command')
     proof = hashlib.sha256(Path('/etc/nextnode-challenge').read_bytes()).hexdigest()
     print(proof, flush=True)
     with (ROOT / 'release.lock').open('a', encoding='utf-8') as lock:

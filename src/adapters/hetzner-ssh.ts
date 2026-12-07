@@ -13,7 +13,10 @@ import { readTailnetStatus } from './tailscale.ts'
 import { until } from './wait.ts'
 
 import type { Fields } from '../domain/decode.ts'
-import type { RuntimeService } from '../domain/hetzner-release.ts'
+import type {
+	RuntimePostgres,
+	RuntimeService,
+} from '../domain/hetzner-release.ts'
 import type { Image } from './container-registry.ts'
 import type { Vps } from './hetzner.ts'
 
@@ -31,6 +34,7 @@ export type Destination = {
 type Release = {
 	readonly project: string
 	readonly revision: string
+	readonly postgres: RuntimePostgres | undefined
 	readonly services: readonly RuntimeService[]
 }
 

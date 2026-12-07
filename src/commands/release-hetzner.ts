@@ -15,56 +15,17 @@ import { causeOf } from '../domain/refusal.ts'
 import { assignedTarget, refuseUnexpectedImages } from './hetzner-job.ts'
 import { claimHetznerResources } from './release-hetzner-claims.ts'
 import { prepareImages } from './release-hetzner-images.ts'
+import { hetznerRuntime } from './release-hetzner-runtime.ts'
 
 import type {
 	AppProvision,
-	AppResources,
 	ProvisionedApp,
 } from '../adapters/pulumi-hetzner-app.ts'
 import type { RawAppVault } from '../adapters/vault.ts'
 import type { Fact, Released } from '../domain/deploy-summary.ts'
 import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
-import type { RuntimeService } from '../domain/hetzner-release.ts'
 import type { HetznerSubject } from '../domain/subject.ts'
 import type { ReleaseContext } from './deploy-job.ts'
-
-function runtimeServices(
-	declaration: HetznerSubject['declaration'],
-	app: AppResources,
-	external: Readonly<Record<string, string>>,
-	images: ReadonlyMap<string, string>,
-): readonly RuntimeService[] {
-	return declaration.services.map(service => {
-		const { name, port, healthPath, route } = service
-		const image = images.get(name)
-		if (!image) throw new Error(`No image was staged for ${name}`)
-		const secrets = [
-			...service.secrets.map(key => [key, external[key]] as const),
-			...service.generatedSecrets.map(
-				key => [key, app.generatedSecrets[key]] as const,
-			),
-		]
-		const values = secrets.map(([key, value]) => {
-			if (typeof value !== 'string' || value.includes('\0'))
-				throw new Error(`No usable secret value for ${key} on ${name}`)
-			return [key, value] as const
-		})
-		return {
-			name,
-			port,
-			image,
-			healthPath,
-			environment: {
-				...declaration.variables,
-				...(service.needsR2 && app.objectStorage),
-				...Object.fromEntries(values),
-			},
-			route: route
-				? { ...route, certificate: app.certificates[route.hostname] }
-				: undefined,
-		}
-	})
-}
 
 type HetznerContext = ReleaseContext & {
 	readonly appVault: RawAppVault
@@ -115,7 +76,7 @@ function appResources(
 		| 'existingRoutes'
 	>,
 ): Promise<ProvisionedApp> {
-	const { services } = subject.declaration
+	const { services, postgres } = subject.declaration
 	return inGroup('Provision DNS, TLS and application resources', () =>
 		provisionApp({
 			...provision,
@@ -124,6 +85,7 @@ function appResources(
 			workDirectory: scratchDirectory('pulumi-app'),
 			buckets: subject.resources.buckets,
 			bucketAccess: services.some(service => service.needsR2),
+			postgres: Boolean(postgres),
 			generatedSecrets: [
 				...new Set(
 					services.flatMap(service => service.generatedSecrets),
@@ -178,7 +140,7 @@ async function prepareHetzner(
 		project,
 		facts,
 		routes: claims.routes,
-		services: runtimeServices(declaration, app, external, images),
+		runtime: hetznerRuntime(declaration, app, external, images),
 		finishStorage: app.finishStorage,
 	}
 }
@@ -187,7 +149,7 @@ type Prepared = Awaited<ReturnType<typeof openDestination>> & {
 	readonly project: string
 	readonly facts: readonly Fact[]
 	readonly routes: AppProvision['routes']
-	readonly services: readonly RuntimeService[]
+	readonly runtime: ReturnType<typeof hetznerRuntime>
 	readonly finishStorage: ProvisionedApp['finishStorage']
 }
 
@@ -196,7 +158,7 @@ export async function releaseHetzner(
 	context: HetznerContext,
 ): Promise<Released> {
 	const prepared = await prepareHetzner(subject, context)
-	const { destination, project, services } = prepared
+	const { destination, project, runtime } = prepared
 	await context.refuseStaleRelease()
 	const deployed = await inGroup(
 		'Deploy and check all service health endpoints',
@@ -204,7 +166,7 @@ export async function releaseHetzner(
 			deployToVps(destination, {
 				project,
 				revision: context.event.headSha,
-				services,
+				...runtime,
 			}),
 	)
 	if (prepared.finishStorage)

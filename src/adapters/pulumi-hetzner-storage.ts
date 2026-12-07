@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { R2_OBJECT_PERMISSIONS } from '../domain/hetzner-platform.ts'
+import { POSTGRES_BACKUP_BUCKET } from '../domain/resources.ts'
 
 import { optionsOf } from './pulumi.ts'
 
@@ -17,10 +18,12 @@ type StoragePlan = {
 	readonly credentials: PlatformCredentials
 	readonly buckets: readonly NamedResource[]
 	readonly bucketImports: Readonly<Record<string, string>>
-	readonly access: BucketAccess | undefined
+	readonly access: readonly BucketAccess[]
 }
 
 type BucketAccess = {
+	readonly purpose: 'application' | 'backups'
+	readonly buckets: readonly NamedResource[]
 	readonly logicalName: string
 	readonly resources: string
 }
@@ -32,24 +35,49 @@ export function bucketAccessOf(
 	plan: Pick<StoragePlan, 'credentials' | 'buckets'> & {
 		readonly bucketAccess: boolean
 	},
-): BucketAccess | undefined {
-	if (!plan.bucketAccess) return undefined
-	const names = plan.buckets.map(bucket => bucket.name).toSorted()
-	const resources = bucketScope(plan.credentials.cloudflareAccount, names)
-	const fingerprint = createHash('sha256').update(resources).digest('hex')
-	return { logicalName: `r2-access-${fingerprint}`, resources }
+): readonly BucketAccess[] {
+	const application = plan.buckets.filter(
+		bucket => bucket.binding !== POSTGRES_BACKUP_BUCKET,
+	)
+	const backups = plan.buckets.filter(
+		bucket => bucket.binding === POSTGRES_BACKUP_BUCKET,
+	)
+	const scopes = [
+		...(plan.bucketAccess
+			? [{ purpose: 'application', buckets: application } as const]
+			: []),
+		{ purpose: 'backups', buckets: backups } as const,
+	]
+	return scopes
+		.filter(scope => scope.buckets.length)
+		.map(scope => {
+			const names = scope.buckets.map(bucket => bucket.name).toSorted()
+			const resources = bucketScope(
+				plan.credentials.cloudflareAccount,
+				names,
+			)
+			const fingerprint = createHash('sha256')
+				.update(resources)
+				.digest('hex')
+			return {
+				purpose: scope.purpose,
+				buckets: scope.buckets,
+				logicalName: `r2-access-${fingerprint}`,
+				resources,
+			}
+		})
 }
 
 export function preserveStorageUntilHealthy(
 	managed: readonly string[],
 	buckets: readonly NamedResource[],
-	access: BucketAccess | undefined,
+	access: readonly BucketAccess[],
 ): string[] {
-	const tokens = managed.filter(
-		urn =>
-			urn.includes(`::${TOKEN_TYPE}::`) &&
-			!urn.endsWith(`::${access?.logicalName}`),
-	)
+	const active = new Set(access.map(scope => scope.logicalName))
+	const tokens = managed.filter(urn => {
+		const [, , type, name] = urn.split('::')
+		return type === TOKEN_TYPE && name && !active.has(name)
+	})
 	if (!tokens.length) return []
 	const desiredBuckets = new Set(buckets.map(bucket => bucket.binding))
 	const retainedBuckets = managed.filter(urn => {
@@ -71,20 +99,42 @@ function bucketScope(account: string, names: readonly string[]): string {
 }
 
 export function objectStorage(
-	{ cloudflare, pulumi }: StorageSdk,
+	sdk: StorageSdk,
 	plan: StoragePlan,
 ): Record<string, unknown> {
+	const { cloudflare } = sdk
 	const accountId = plan.credentials.cloudflareAccount
-	const buckets = plan.buckets.map(
-		bucket =>
+	const buckets = new Map(
+		plan.buckets.map(bucket => [
+			bucket.binding,
 			new cloudflare.R2Bucket(
 				bucket.binding,
 				{ accountId, name: bucket.name },
 				optionsOf(plan.bucketImports[bucket.binding]),
 			),
+		]),
 	)
-	if (!plan.access) return {}
-	const token = mintBucketToken(cloudflare, plan.access, buckets)
+	return Object.fromEntries(
+		plan.access.map(access => [
+			access.purpose,
+			storageEnvironment(sdk, accountId, access, buckets),
+		]),
+	)
+}
+
+function storageEnvironment(
+	{ cloudflare, pulumi }: StorageSdk,
+	accountId: string,
+	access: BucketAccess,
+	buckets: ReadonlyMap<string, Cloudflare.R2Bucket>,
+): Record<string, unknown> {
+	const dependencies = access.buckets.map(bucket => {
+		const provisioned = buckets.get(bucket.binding)
+		if (!provisioned)
+			throw new Error(`Missing provisioned bucket ${bucket.binding}`)
+		return provisioned
+	})
+	const token = mintBucketToken(cloudflare, access, dependencies)
 	return {
 		R2_ENDPOINT: `https://${accountId}.r2.cloudflarestorage.com`,
 		R2_ACCESS_KEY_ID: token.id,
@@ -94,7 +144,7 @@ export function objectStorage(
 				createHash('sha256').update(tokenValue).digest('hex'),
 			),
 		...Object.fromEntries(
-			plan.buckets.map(bucket => [
+			access.buckets.map(bucket => [
 				`R2_BUCKET_${bucket.binding}`,
 				bucket.name,
 			]),

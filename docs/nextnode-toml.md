@@ -100,11 +100,13 @@ Use `[hetzner]` for a single service or `[hetzner.services.<name>]` for each ser
 | `depends_on`                   | Service names that must be healthy before this service starts.                                                                                       |
 | `expose`, `subdomain`          | Serve the endpoint publicly when `expose` is true or omitted. Set `subdomain` to serve under a subdomain of the application hostname.                |
 | `secrets`, `generated_secrets` | Environment variable names read from the repository's vault or generated into encrypted Pulumi state.                                                |
-| `needs`                        | List `r2` to receive the application's scoped S3 credentials and bucket names.                                                                       |
+| `needs`                        | List `r2` for application buckets and `postgres` for `DATABASE_URL` when `[hetzner.postgres]` is declared.                                           |
 | `[[r2_buckets]]`               | Each entry has a `binding` and can set `public_subdomain` for a public bucket hostname beneath the application domain.                               |
 | `[vars]`                       | String environment values provided to all services in this application.                                                                              |
 
 Services reach each other by Compose service name and container port. The platform sets `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_<BINDING>` for services that request R2. Environment keys must be uppercase and unique within each service.
+
+Add `[hetzner.postgres]` for a PostgreSQL service with a persistent volume. Set `version = 18` or omit it. `backups` defaults to `true`, which enables WAL archiving, daily physical backups and daily logical dumps in a derived private R2 bucket. PostgreSQL has no public port. Services that request `postgres` get an application-role connection URL, and the PostgreSQL service alone receives the backup credentials.
 
 ## A package
 

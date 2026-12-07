@@ -1,3 +1,4 @@
+import { POSTGRES_VERSION } from './declaration.ts'
 import {
 	ENVIRONMENT_NAME,
 	serviceHealth,
@@ -15,6 +16,7 @@ import {
 import type {
 	HetznerBucket,
 	HetznerDeclaration,
+	HetznerPostgres,
 	HetznerService,
 } from './declaration.ts'
 import type { Fields } from './decode.ts'
@@ -100,16 +102,38 @@ function checkEnvironment(
 			throw decoding.refuse(
 				`the platform sets R2_* for ${service.name} because it needs R2`,
 			)
+		if (service.needsPostgres && names.includes('DATABASE_URL'))
+			throw decoding.refuse(
+				`the platform sets DATABASE_URL for ${service.name} because it needs Postgres`,
+			)
 	})
 }
 
-export function decodeHetzner(
-	fields: Fields,
+function postgresOf(
 	hetzner: Fields,
+	{ decode, refuse }: Decoding,
+): HetznerPostgres | undefined {
+	const postgres = decode.optionalRecord(hetzner, 'postgres')
+	if (!postgres) return undefined
+	decode.onlyKeys(postgres, ['version', 'backups'], 'hetzner.postgres')
+	const version = 'version' in postgres ? postgres.version : POSTGRES_VERSION
+	if (version !== POSTGRES_VERSION)
+		throw refuse(`hetzner.postgres.version must be ${POSTGRES_VERSION}`)
+	const backups = 'backups' in postgres ? postgres.backups : true
+	if (typeof backups !== 'boolean')
+		throw refuse('hetzner.postgres.backups must be a boolean')
+	return { version, backups }
+}
+
+function placementOf(
+	fields: Fields,
 	decoding: Decoding,
-): HetznerDeclaration {
+): {
+	readonly vps: string
+	readonly hostname: string
+	readonly health: string
+} {
 	const { decode, refuse } = decoding
-	decode.onlyKeys(fields, HETZNER_KEYS, 'a Hetzner declaration')
 	const deploy = decode.record(fields.deploy, 'deploy')
 	decode.onlyKeys(deploy, ['vps', 'health'], 'deploy')
 	const vps = decode.string(deploy, 'vps')
@@ -127,6 +151,17 @@ export function decodeHetzner(
 		'deploy.health',
 		decoding,
 	)
+	return { vps, hostname, health }
+}
+
+export function decodeHetzner(
+	fields: Fields,
+	hetzner: Fields,
+	decoding: Decoding,
+): HetznerDeclaration {
+	const { decode } = decoding
+	decode.onlyKeys(fields, HETZNER_KEYS, 'a Hetzner declaration')
+	const { vps, hostname, health } = placementOf(fields, decoding)
 	const buckets = decode
 		.records(fields, 'r2_buckets')
 		.map(entry => bucketOf(entry, hostname, decoding))
@@ -135,13 +170,27 @@ export function decodeHetzner(
 		'r2_buckets bindings',
 		decoding,
 	)
+	const postgres = postgresOf(hetzner, decoding)
 	const services = servicesOf(
 		hetzner,
-		{ hostname, health, hasR2: buckets.length > 0 },
+		{
+			hostname,
+			health,
+			hasR2: buckets.length > 0,
+			hasPostgres: Boolean(postgres),
+		},
 		decoding,
 	)
 	checkRoutes(services, buckets, hostname, decoding)
 	const variables = decodeVariables(fields, decoding)
 	checkEnvironment(variables, services, decoding)
-	return { kind: 'hetzner', vps, hostname, services, buckets, variables }
+	return {
+		kind: 'hetzner',
+		vps,
+		hostname,
+		services,
+		postgres,
+		buckets,
+		variables,
+	}
 }

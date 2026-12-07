@@ -17,6 +17,14 @@ export type PublicBucket = {
 	readonly zone: Zone
 }
 
+export type RuntimePostgres = {
+	readonly environment: Readonly<Record<string, string>>
+	readonly backups: boolean
+}
+
+export const POSTGRES_ADMIN = 'postgres-admin'
+export const POSTGRES_APP = 'postgres-app'
+
 export type RuntimeService = {
 	readonly name: string
 	readonly image: string

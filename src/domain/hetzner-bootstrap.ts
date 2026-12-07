@@ -53,6 +53,28 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 `
 
+const BACKUP_SERVICE = `[Unit]
+Description=Back up NextNode PostgreSQL applications
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nextnode-release backup
+TimeoutStartSec=30min
+`
+
+const BACKUP_TIMER = `[Unit]
+Description=Run the daily NextNode PostgreSQL backups
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+`
+
 const INITIAL_CADDYFILE =
 	'{\n\tadmin unix//run/nextnode/admin.sock\n}\n\nimport /etc/caddy/*.conf\n'
 
@@ -79,6 +101,7 @@ rm /root/nextnode-join
 /usr/bin/docker network create nextnode-proxy
 /usr/bin/docker run --detach --restart unless-stopped --name nextnode-caddy --network nextnode-proxy --publish 0.0.0.0:80:80 --publish 0.0.0.0:443:443 --mount type=bind,src=${BASE}/caddy/config,dst=/etc/caddy,readonly --mount type=bind,src=${BASE}/caddy/run,dst=/run/nextnode --volume nextnode-caddy-data:/data '${CADDY_IMAGE}'
 touch ${BASE}/ready
+systemctl enable --now nextnode-backup.timer
 `
 }
 
@@ -108,6 +131,12 @@ export function cloudInit(
 		file('/usr/local/sbin/nextnode-init', '0700', initialize(hostname)),
 		file('/usr/local/sbin/nextnode-firewall', '0700', HOST_FIREWALL),
 		file('/etc/systemd/system/tailscaled.service', '0644', DAEMON),
+		file(
+			'/etc/systemd/system/nextnode-backup.service',
+			'0644',
+			BACKUP_SERVICE,
+		),
+		file('/etc/systemd/system/nextnode-backup.timer', '0644', BACKUP_TIMER),
 		file(
 			'/etc/systemd/system/nextnode-firewall.service',
 			'0644',

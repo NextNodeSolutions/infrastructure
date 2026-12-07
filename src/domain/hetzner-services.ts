@@ -82,6 +82,7 @@ type ServiceDefaults = {
 	readonly hostname: string
 	readonly health: string
 	readonly hasR2: boolean
+	readonly hasPostgres: boolean
 }
 
 function routeOf(
@@ -110,19 +111,28 @@ function routeOf(
 	}
 }
 
-function r2Access(
+function serviceNeeds(
 	fields: Fields,
 	key: string,
-	hasR2: boolean,
+	defaults: ServiceDefaults,
 	decoding: Decoding,
-): boolean {
+): Pick<HetznerService, 'needsR2' | 'needsPostgres'> {
 	const needs = decoding.decode.strings(fields, 'needs')
 	unique(needs, `${key}.needs`, decoding)
-	if (needs.some(need => need !== 'r2') || (needs.length && !hasR2))
+	const needsR2 = needs.includes('r2')
+	const needsPostgres = needs.includes('postgres')
+	if (needsR2 && !defaults.hasR2) {
+		throw decoding.refuse(`${key}.needs requires r2_buckets for r2 access`)
+	}
+	if (needsPostgres && !defaults.hasPostgres) {
 		throw decoding.refuse(
-			`${key}.needs can list r2 when r2_buckets is declared`,
+			`${key}.needs requires hetzner.postgres for postgres access`,
 		)
-	return needs.length > 0
+	}
+	if (needs.some(need => need !== 'r2' && need !== 'postgres')) {
+		throw decoding.refuse(`${key}.needs can list r2 and postgres`)
+	}
+	return { needsR2, needsPostgres }
 }
 
 function portOf(
@@ -181,7 +191,7 @@ function serviceOf(
 		dependsOn: decode.strings(fields, 'depends_on'),
 		secrets,
 		generatedSecrets,
-		needsR2: r2Access(fields, key, defaults.hasR2, decoding),
+		...serviceNeeds(fields, key, defaults, decoding),
 	}
 }
 
@@ -213,7 +223,8 @@ export function servicesOf(
 	decoding: Decoding,
 ): readonly HetznerService[] {
 	const { decode, refuse } = decoding
-	const entries = decode.optionalRecord(hetzner, 'services')
+	const { postgres: _postgres, ...serviceFields } = hetzner
+	const entries = decode.optionalRecord(serviceFields, 'services')
 	const services = entries
 		? Object.entries(entries).map(([name, config]) =>
 				serviceOf(
@@ -223,8 +234,8 @@ export function servicesOf(
 					decoding,
 				),
 			)
-		: [serviceOf('app', hetzner, defaults, decoding)]
-	if (entries) decode.onlyKeys(hetzner, ['services'], 'hetzner')
+		: [serviceOf('app', serviceFields, defaults, decoding)]
+	if (entries) decode.onlyKeys(serviceFields, ['services'], 'hetzner')
 	const known = new Set(services.map(service => service.name))
 	services.forEach(service => {
 		unique(

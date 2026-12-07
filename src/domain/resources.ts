@@ -31,6 +31,7 @@ export const NO_RESOURCES: ResourcePlan = { databases: [], buckets: [] }
 
 export const NOTHING_PROVISIONED: Provisioned = {}
 
+export const POSTGRES_BACKUP_BUCKET = 'PG_BACKUPS'
 const LONGEST_NAME = 63
 
 export function resourcePlan(
@@ -48,7 +49,18 @@ export function resourcePlan(
 		}
 		return { binding, name }
 	}
-	const buckets = declaration.buckets.map(bucket => named(bucket.binding))
+	const bindings = declaration.buckets.map(bucket => bucket.binding)
+	if (
+		declaration.kind === 'hetzner' &&
+		bindings.includes(POSTGRES_BACKUP_BUCKET)
+	)
+		throw refusal(
+			file,
+			`${POSTGRES_BACKUP_BUCKET} is reserved for PostgreSQL backups`,
+		)
+	if (declaration.kind === 'hetzner' && declaration.postgres?.backups)
+		bindings.push(POSTGRES_BACKUP_BUCKET)
+	const buckets = bindings.map(named)
 	const platformBucket = buckets.find(bucket => bucket.name === STATE_BUCKET)
 	if (platformBucket) {
 		throw refusal(

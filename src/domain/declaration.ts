@@ -46,6 +46,14 @@ export type HetznerService = {
 	readonly secrets: readonly string[]
 	readonly generatedSecrets: readonly string[]
 	readonly needsR2: boolean
+	readonly needsPostgres: boolean
+}
+
+export const POSTGRES_VERSION = 18
+
+export type HetznerPostgres = {
+	readonly version: typeof POSTGRES_VERSION
+	readonly backups: boolean
 }
 
 export type HetznerBucket = Bucket & { readonly hostname: string | undefined }
@@ -55,6 +63,7 @@ export type HetznerDeclaration = {
 	readonly vps: string
 	readonly hostname: string
 	readonly services: readonly HetznerService[]
+	readonly postgres: HetznerPostgres | undefined
 	readonly buckets: readonly HetznerBucket[]
 	readonly variables: Readonly<Record<string, string>>
 }

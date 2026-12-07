@@ -1,9 +1,10 @@
-import { decoder } from '../domain/decode.ts'
 import { APP_PROVIDERS } from '../domain/hetzner-platform.ts'
+import { POSTGRES_ADMIN, POSTGRES_APP } from '../domain/hetzner-release.ts'
 
 import { accountOf } from './cloudflare-api.ts'
 import { attachPublicBucket } from './cloudflare-hetzner.ts'
-import { maskSecret, writeLog } from './github.ts'
+import { writeLog } from './github.ts'
+import { decodeResources } from './pulumi-hetzner-output.ts'
 import {
 	bucketAccessOf,
 	objectStorage,
@@ -13,18 +14,12 @@ import { KEPT, importsOf, managedIn, openStack } from './pulumi.ts'
 
 import type * as Cloudflare from '@pulumi/cloudflare'
 import type * as Pulumi from '@pulumi/pulumi'
-import type {
-	ImportResource,
-	OutputMap,
-} from '@pulumi/pulumi/automation/index.js'
+import type { ImportResource } from '@pulumi/pulumi/automation/index.js'
 import type * as Random from '@pulumi/random'
 import type * as Tls from '@pulumi/tls'
-import type {
-	CertificateMaterial,
-	HetznerRoute,
-	PublicBucket,
-} from '../domain/hetzner-release.ts'
+import type { HetznerRoute, PublicBucket } from '../domain/hetzner-release.ts'
 import type { NamedResource, RetainedStores } from '../domain/resources.ts'
+import type { AppResources } from './pulumi-hetzner-output.ts'
 import type { StackConfiguration } from './pulumi.ts'
 
 type Sdk = {
@@ -43,25 +38,20 @@ export type AppProvision = StackConfiguration & {
 	readonly existingRoutes: ReadonlyMap<string, string>
 	readonly publicBuckets: readonly PublicBucket[]
 	readonly bucketAccess: boolean
+	readonly postgres: boolean
 	readonly generatedSecrets: readonly string[]
-}
-
-export type AppResources = {
-	readonly certificates: Readonly<Record<string, CertificateMaterial>>
-	readonly generatedSecrets: Readonly<Record<string, string>>
-	readonly objectStorage: Readonly<Record<string, string>>
 }
 
 export type ProvisionedApp = AppResources & {
 	readonly finishStorage: (() => Promise<void>) | undefined
 }
 
-const decode = decoder(message => new Error(`Pulumi Hetzner app: ${message}`))
 const DNS_RECORD_TYPE = 'cloudflare:index/dnsRecord:DnsRecord'
 const RECORD_TTL = 60
 const AUTOMATIC_TTL = 1
 const ORIGIN_VALIDITY_DAYS = 5475
 const PASSWORD_LENGTH = 48
+const DATABASE_ADMIN_URN = `::random:index/randomPassword:RandomPassword::${POSTGRES_ADMIN}`
 
 function certificateFor(
 	{ cloudflare, tls }: Sdk,
@@ -150,7 +140,9 @@ export async function provisionApp(
 		writeLog(
 			'Superseded R2 credentials will stay active until application health is confirmed',
 		)
-	const program = appProgram(sdk, plan, access)
+	const shouldKeepPostgres =
+		plan.postgres || managed.some(urn => urn.endsWith(DATABASE_ADMIN_URN))
+	const program = appProgram(sdk, plan, access, shouldKeepPostgres)
 	const { outputs } = await stack.up({
 		program: () => program(bucketImports),
 		exclude,
@@ -173,6 +165,7 @@ function appProgram(
 	sdk: Sdk,
 	plan: AppProvision,
 	access: ReturnType<typeof bucketAccessOf>,
+	shouldKeepPostgres: boolean,
 ): (
 	bucketImports: Readonly<Record<string, string>>,
 ) => Promise<Record<string, unknown>> {
@@ -191,11 +184,29 @@ function appProgram(
 		return Promise.resolve({
 			certificates: pulumi.secret(provisionRoutes(sdk, plan)),
 			secrets: pulumi.secret(secrets),
+			databasePasswords: pulumi.secret({
+				...(shouldKeepPostgres && databasePasswords(random)),
+			}),
 			objectStorage: pulumi.secret(
 				objectStorage(sdk, { ...plan, bucketImports, access }),
 			),
 		})
 	}
+}
+
+function databasePasswords(
+	random: typeof Random,
+): Record<string, Pulumi.Output<string>> {
+	return Object.fromEntries(
+		[POSTGRES_ADMIN, POSTGRES_APP].map(name => [
+			name,
+			new random.RandomPassword(
+				name,
+				{ length: PASSWORD_LENGTH, special: false },
+				KEPT,
+			).result,
+		]),
+	)
 }
 
 function missingDnsRecords(
@@ -210,29 +221,4 @@ function missingDnsRecords(
 				),
 		)
 		.map(([name, id]) => ({ name, id, type: DNS_RECORD_TYPE }))
-}
-
-function decodeResources(outputs: OutputMap): AppResources {
-	const certificates = Object.fromEntries(
-		Object.entries(
-			decode.record(outputs.certificates?.value, 'certificates'),
-		).map(([name, entry]) => {
-			const material = decode.record(entry, `certificate of ${name}`)
-			const certificate = decode.string(material, 'certificate')
-			const privateKey = decode.string(material, 'privateKey')
-			maskSecret(privateKey)
-			return [name, { certificate, privateKey }]
-		}),
-	)
-	const generatedSecrets = decode.stringRecord(
-		outputs.secrets?.value,
-		'generated secrets',
-	)
-	const storage = decode.stringRecord(
-		outputs.objectStorage?.value,
-		'object storage',
-	)
-	Object.values(generatedSecrets).forEach(maskSecret)
-	if (storage.R2_SECRET_ACCESS_KEY) maskSecret(storage.R2_SECRET_ACCESS_KEY)
-	return { certificates, generatedSecrets, objectStorage: storage }
 }
