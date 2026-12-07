@@ -1,6 +1,5 @@
 import { decoder } from './decode.ts'
 import { declarationFile } from './deployable.ts'
-import { validLabel } from './hetzner-services.ts'
 import { refusal } from './refusal.ts'
 
 import type { HetznerDeclaration } from './declaration.ts'
@@ -35,8 +34,6 @@ export function assignedVps(
 ): VpsAssignment {
 	const file = declarationFile(deployable.directory)
 	const id = declaration.vps
-	if (!validLabel(id))
-		throw refusal(file, 'deploy.vps is not a valid VPS assignment ID')
 	const assignments = decode.record(config, 'VPS assignments')
 	const assignment = decode.optionalRecord(assignments, id)
 	if (!assignment)

@@ -19,17 +19,15 @@ import type {
 	AppProvision,
 	AppResources,
 } from '../adapters/pulumi-hetzner-app.ts'
-import type { StackConfiguration } from '../adapters/pulumi.ts'
-import type { HetznerDeclaration } from '../domain/declaration.ts'
+import type { RawAppVault } from '../adapters/vault.ts'
 import type { Fact, Released } from '../domain/deploy-summary.ts'
 import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
-import type { HetznerRoute, RuntimeService } from '../domain/hetzner-release.ts'
-import type { HetznerCredentials } from '../domain/platform.ts'
-import type { Subject } from '../domain/subject.ts'
+import type { RuntimeService } from '../domain/hetzner-release.ts'
+import type { HetznerSubject } from '../domain/subject.ts'
 import type { ReleaseContext } from './deploy-job.ts'
 
 function runtimeServices(
-	declaration: HetznerDeclaration,
+	declaration: HetznerSubject['declaration'],
 	app: AppResources,
 	external: Readonly<Record<string, string>>,
 	images: ReadonlyMap<string, string>,
@@ -67,22 +65,22 @@ function runtimeServices(
 }
 
 type HetznerContext = ReleaseContext & {
+	readonly appVault: RawAppVault
 	readonly token: string
 	readonly refuseStaleRelease: () => Promise<void>
 }
 
-type HetznerSubject = Subject & { readonly declaration: HetznerDeclaration }
-
 async function openDestination(
 	context: HetznerContext,
 	assignment: VpsAssignment,
-	configuration: StackConfiguration & {
-		readonly credentials: HetznerCredentials
+	configuration: Pick<AppProvision, 'backend'> & {
+		readonly credentials: Awaited<ReturnType<typeof hetznerCredentials>>
 	},
 ): Promise<{
 	readonly vps: Awaited<ReturnType<typeof provisionVps>>
 	readonly destination: Awaited<ReturnType<typeof connectVps>>
 }> {
+	const hostProgram = readFileSync(join(context.root, VPS_PROGRAM), 'utf8')
 	const vps = await inGroup('Provision the assigned VPS', () =>
 		provisionVps({
 			...configuration,
@@ -90,27 +88,38 @@ async function openDestination(
 			stack: assignment.id,
 			assignment,
 			workDirectory: scratchDirectory('pulumi-vps'),
-			hostProgram: readFileSync(join(context.root, VPS_PROGRAM), 'utf8'),
+			hostProgram,
 		}),
 	)
 	const destination = await inGroup(
 		'Verify the assigned VPS over Tailscale SSH',
-		() => connectVps(vps, context.root),
+		() => connectVps(vps, context.root, hostProgram),
 	)
 	return { vps, destination }
 }
 
-async function appResources(
+function appResources(
 	subject: HetznerSubject,
-	provision: Omit<
+	repositoryId: string,
+	provision: Pick<
 		AppProvision,
-		'buckets' | 'bucketAccess' | 'generatedSecrets'
+		| 'backend'
+		| 'credentials'
+		| 'ip'
+		| 'owner'
+		| 'routes'
+		| 'publicBuckets'
+		| 'retained'
+		| 'existingRoutes'
 	>,
 ): Promise<AppResources> {
 	const { services } = subject.declaration
 	return inGroup('Provision DNS, TLS and application resources', () =>
 		provisionApp({
 			...provision,
+			project: `nextnode-hetzner-${repositoryId}`,
+			stack: subject.deployable.name,
+			workDirectory: scratchDirectory('pulumi-app'),
 			buckets: subject.resources.buckets,
 			bucketAccess: services.some(service => service.needsR2),
 			generatedSecrets: [
@@ -126,12 +135,14 @@ async function prepareHetzner(
 	subject: HetznerSubject,
 	context: HetznerContext,
 ): Promise<Prepared> {
-	const { root, event, artifact, identity, vault } = context
-	const {
+	const { root, event, artifact, identity, vault, appVault } = context
+	const { declaration, deployable } = subject
+	const assignment = assignedTarget(
+		root,
+		event.repositoryId,
+		subject.deployable,
 		declaration,
-		deployable: { name },
-	} = subject
-	const assignment = assignedTarget(root, event, subject, declaration)
+	)
 	refuseUnexpectedImages(artifact, declaration)
 	const credentials = await hetznerCredentials(identity, vault)
 	const claims = await claimHetznerResources(
@@ -143,24 +154,21 @@ async function prepareHetzner(
 	const external = await appSecrets(
 		identity,
 		vault,
+		appVault,
 		declaration.services.flatMap(service => service.secrets),
 	)
-	const stack = {
-		project: `nextnode-hetzner-${event.repositoryId}`,
-		stack: name,
+	const server = await openDestination(context, assignment, {
 		backend: claims.backend,
 		credentials,
-		workDirectory: scratchDirectory('pulumi-app'),
-	}
-	const server = await openDestination(context, assignment, stack)
-	const project = `app-${event.repositoryId}-${name}`
+	})
+	const project = `app-${event.repositoryId}-${deployable.name}`
 	const { images, facts } = await prepareImages(
 		{ ...context, destination: server.destination, project },
 		subject,
 	)
-	const app = await appResources(subject, {
-		...stack,
+	const app = await appResources(subject, event.repositoryId, {
 		...claims,
+		credentials,
 		ip: server.vps.ip,
 	})
 	return {
@@ -175,7 +183,7 @@ async function prepareHetzner(
 type Prepared = Awaited<ReturnType<typeof openDestination>> & {
 	readonly project: string
 	readonly facts: readonly Fact[]
-	readonly routes: readonly HetznerRoute[]
+	readonly routes: AppProvision['routes']
 	readonly services: readonly RuntimeService[]
 }
 

@@ -63,7 +63,7 @@ systemctl daemon-reload
 systemctl enable --now docker nextnode-firewall tailscaled
 /usr/local/bin/tailscale up --hostname=${hostname} --ssh --accept-dns=false --auth-key=file:/root/nextnode-join
 rm /root/nextnode-join
-/usr/bin/docker run --detach --restart unless-stopped --name nextnode-caddy --network host --mount type=bind,src=${BASE}/caddy/config,dst=/etc/caddy,readonly --mount type=bind,src=${BASE}/caddy/run,dst=/run/nextnode --volume nextnode-caddy-data:/data '${CADDY_IMAGE}'
+/usr/bin/docker run --detach --restart unless-stopped --name nextnode-caddy --publish 0.0.0.0:80:80 --publish 0.0.0.0:443:443 --mount type=bind,src=${BASE}/caddy/config,dst=/etc/caddy,readonly --mount type=bind,src=${BASE}/caddy/run,dst=/run/nextnode --volume nextnode-caddy-data:/data '${CADDY_IMAGE}'
 touch ${BASE}/ready
 `
 }

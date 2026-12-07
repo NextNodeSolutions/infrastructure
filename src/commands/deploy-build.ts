@@ -68,10 +68,7 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 	const project = requiredVariable('GITHUB_WORKSPACE')
 	const artifact = artifactDirectory(project)
 	const root = programRoot()
-	await installDependencies(
-		root,
-		entry.kind === 'hetzner' ? 'plain' : installProfileOf(entry.kind),
-	)
+	await installDependencies(root, installProfileOf(entry.kind, 'build'))
 	const subject = await readSubject(
 		project,
 		readPullRequestEvent().repository,

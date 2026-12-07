@@ -1,6 +1,6 @@
 import {
+	existingRoute,
 	refuseExistingPublicBucket,
-	refuseExistingRoute,
 } from '../adapters/cloudflare-hetzner.ts'
 import { hasBucket } from '../adapters/cloudflare-stores.ts'
 import { listZones, stateBackend } from '../adapters/cloudflare.ts'
@@ -8,15 +8,20 @@ import { isClaimed, reserveOwnership } from '../adapters/resource-ownership.ts'
 import { declarationFile } from '../domain/deployable.ts'
 import { hetznerRoute } from '../domain/hetzner-release.ts'
 import { zoneFor } from '../domain/hostname.ts'
+import {
+	bucketClaimKey,
+	hetznerOwnershipOf,
+	hostnameClaimKey,
+} from '../domain/ownership.ts'
 import { refusal } from '../domain/refusal.ts'
 
 import type { Account } from '../adapters/cloudflare-api.ts'
 import type { StateBackend } from '../adapters/cloudflare.ts'
-import type { HetznerDeclaration } from '../domain/declaration.ts'
 import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
 import type { HetznerRoute, PublicBucket } from '../domain/hetzner-release.ts'
 import type { Zone } from '../domain/hostname.ts'
-import type { Subject } from '../domain/subject.ts'
+import type { RetainedStores } from '../domain/resources.ts'
+import type { HetznerSubject, Subject } from '../domain/subject.ts'
 
 type Network = {
 	readonly routes: readonly HetznerRoute[]
@@ -26,13 +31,15 @@ type Network = {
 type Claims = Network & {
 	readonly owner: string
 	readonly backend: StateBackend
+	readonly retained: RetainedStores
+	readonly existingRoutes: ReadonlyMap<string, string>
 }
 
 async function networkOf(
 	account: Account,
-	subject: Subject,
-	declaration: HetznerDeclaration,
+	subject: HetznerSubject,
 ): Promise<Network> {
+	const { declaration } = subject
 	const zones = await listZones(account)
 	const zoneOf = (hostname: string): Zone => {
 		const zone = zoneFor(hostname, zones)
@@ -61,64 +68,75 @@ async function networkOf(
 
 export async function claimHetznerResources(
 	account: Account,
-	subject: Subject & { readonly declaration: HetznerDeclaration },
+	subject: HetznerSubject,
 	repositoryId: string,
 	assignment: VpsAssignment,
 ): Promise<Claims> {
 	const { name, directory } = subject.deployable
 	const file = declarationFile(directory)
-	const owner = `${repositoryId}/${name}`
-	const network = await networkOf(account, subject, subject.declaration)
-	await Promise.all([
-		...network.routes.map(route =>
-			refuseExistingRoute(account, route, owner),
+	const network = await networkOf(account, subject)
+	const { placement, application } = hetznerOwnershipOf({
+		repositoryId,
+		application: name,
+		vps: assignment.id,
+		hostnames: [...network.routes, ...network.publicBuckets].map(
+			route => route.hostname,
 		),
-		...network.publicBuckets.map(bucket =>
-			refuseExistingPublicBucket(account, bucket),
+		plan: subject.resources,
+	})
+	const { owner } = application
+	const backend = await stateBackend(account)
+	const [existingRoutes, retained] = await Promise.all([
+		claimedRoutes(account, backend, network.routes, owner),
+		claimedBuckets(account, backend, subject),
+		Promise.all(
+			network.publicBuckets.map(bucket =>
+				refuseExistingPublicBucket(account, bucket),
+			),
 		),
 	])
-	const backend = await stateBackend(account)
-	const buckets = await availableBuckets(account, backend, subject)
-	await reserveOwnership(
-		backend,
-		{ owner: assignment.id, keys: [`hetzner/placement/${owner}`] },
-		file,
-	)
-	await reserveOwnership(
-		backend,
-		{
-			owner,
-			keys: [
-				`hetzner/applications/${name}`,
-				...[...network.routes, ...network.publicBuckets].map(
-					route => `hostnames/${route.hostname}`,
-				),
-				...buckets,
-			],
-		},
-		file,
-	)
-	return { ...network, owner, backend }
+	await reserveOwnership(backend, placement, file)
+	await reserveOwnership(backend, application, file)
+	return { ...network, owner, backend, existingRoutes, retained }
 }
 
-async function availableBuckets(
+async function claimedRoutes(
+	account: Account,
+	backend: StateBackend,
+	routes: readonly HetznerRoute[],
+	owner: string,
+): Promise<ReadonlyMap<string, string>> {
+	const records = await Promise.all(
+		routes.map(async route => {
+			const { hostname } = route
+			const id = await existingRoute(account, route, owner)
+			if (!id) return []
+			if (!(await isClaimed(backend, hostnameClaimKey(hostname))))
+				throw new Error(
+					`${hostname} has a DNS record outside the platform's ownership claims`,
+				)
+			return [[hostname, id] as const]
+		}),
+	)
+	return new Map(records.flat())
+}
+
+async function claimedBuckets(
 	account: Account,
 	backend: StateBackend,
 	subject: Subject,
-): Promise<readonly string[]> {
+): Promise<RetainedStores> {
 	const file = declarationFile(subject.deployable.directory)
-	return Promise.all(
+	const buckets = await Promise.all(
 		subject.resources.buckets.map(async bucket => {
-			const key = `r2/${bucket.name}`
-			if (
-				(await hasBucket(account, bucket.name)) &&
-				!(await isClaimed(backend, key))
-			)
+			if (!(await hasBucket(account, bucket.name))) return []
+			if (!(await isClaimed(backend, bucketClaimKey(bucket.name))))
 				throw refusal(
 					file,
 					`R2 bucket ${bucket.name} exists outside the platform's ownership claims`,
 				)
-			return key
+			return [bucket]
 		}),
 	)
+	return { databases: [], buckets: buckets.flat() }
 }

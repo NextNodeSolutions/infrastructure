@@ -59,7 +59,12 @@ export async function survey(
 	refuseSharedNames(subjects.map(subject => subject.deployable))
 	for (const subject of subjects) {
 		if (subject.declaration.kind === 'hetzner')
-			assignedTarget(programRoot(), event, subject, subject.declaration)
+			assignedTarget(
+				programRoot(),
+				event.repositoryId,
+				subject.deployable,
+				subject.declaration,
+			)
 	}
 	const rows = await planRows(subjects, {
 		api,

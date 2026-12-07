@@ -87,7 +87,6 @@ type ServiceDefaults = {
 function routeOf(
 	fields: Fields,
 	hostname: string,
-	healthPath: string,
 	decoding: Decoding,
 ): HetznerService['route'] {
 	const { decode, refuse } = decoding
@@ -108,7 +107,6 @@ function routeOf(
 						decoding,
 					)
 				: hostname,
-		healthPath,
 	}
 }
 
@@ -179,7 +177,7 @@ function serviceOf(
 		dockerfile,
 		port,
 		healthPath,
-		route: routeOf(fields, defaults.hostname, healthPath, decoding),
+		route: routeOf(fields, defaults.hostname, decoding),
 		dependsOn: decode.strings(fields, 'depends_on'),
 		secrets,
 		generatedSecrets,

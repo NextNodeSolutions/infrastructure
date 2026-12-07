@@ -1,4 +1,4 @@
-import { ask, resultOf, resultsOf } from './cloudflare-api.ts'
+import { ask, decode, resultOf, resultsOf } from './cloudflare-api.ts'
 import { hostnameHolder } from './cloudflare.ts'
 import { isSuccess, NOT_FOUND } from './http.ts'
 
@@ -31,11 +31,11 @@ async function recordsAt(
 	)
 }
 
-export async function refuseExistingRoute(
+export async function existingRoute(
 	account: Account,
 	route: HetznerRoute,
 	owner: string,
-): Promise<void> {
+): Promise<string | undefined> {
 	const records = await recordsAt(account, route.zone.id, route.hostname)
 	if (
 		records.length &&
@@ -58,6 +58,9 @@ export async function refuseExistingRoute(
 				`Set ${route.zone.name} to Cloudflare Full (strict) by an operator before deploying proxied Hetzner hosts`,
 			)
 	}
+	const [record] = records
+	if (!record) return undefined
+	return `${route.zone.id}/${decode.string(record, 'id')}`
 }
 
 export async function refuseExistingPublicBucket(

@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs'
 
 import { decoder } from '../domain/decode.ts'
 import { VPS_SSH_COMMAND } from '../domain/hetzner-platform.ts'
+import { isTailnetPeer, tailnetSuffix } from '../domain/platform.ts'
 
 import { toolEnvironment } from './environment.ts'
 import { parseJson } from './files.ts'
@@ -64,21 +65,15 @@ async function invoke(
 export async function connectVps(
 	vps: Vps,
 	directory: string,
+	hostProgram: string,
 ): Promise<Destination> {
 	const proof = createHash('sha256').update(vps.challenge).digest('hex')
 	const label = vps.hostname
 	let failure: unknown
 	const readyDestination = await until(async () => {
 		const status = await readTailnetStatus()
-		const host = `${label}.${status.magicDnsSuffix.replace(/\.$/, '').toLowerCase()}`
-		if (
-			status.backendState !== 'Running' ||
-			!status.magicDnsEnabled ||
-			!status.peerHostnames.some(
-				peer => peer.replace(/\.$/, '').toLowerCase() === host,
-			)
-		)
-			return undefined
+		const host = `${label}.${tailnetSuffix(status)}`
+		if (!isTailnetPeer(host, status)) return undefined
 		const destination = { host, proof, directory }
 		try {
 			const reply = await invoke(
@@ -88,7 +83,7 @@ export async function connectVps(
 			)
 			if (reply.ready !== true)
 				throw new Error('VPS returned no readiness confirmation')
-			return destination
+			return { destination, programDigest: reply.programDigest }
 		} catch (error: unknown) {
 			if (!failure)
 				writeLog(
@@ -103,7 +98,12 @@ export async function connectVps(
 			`VPS ${label} did not complete boot and identity verification within the bootstrap window. Inspect cloud-init and Tailscale SSH on the assigned VPS`,
 			{ cause: failure },
 		)
-	return readyDestination
+	const expected = createHash('sha256').update(hostProgram).digest('hex')
+	if (readyDestination.programDigest !== expected)
+		throw new Error(
+			`VPS ${label} is running a different host program. Install the trusted release program for this workflow revision before retrying`,
+		)
+	return readyDestination.destination
 }
 
 export async function stageImage(
@@ -112,11 +112,17 @@ export async function stageImage(
 	project: string,
 	service: string,
 ): Promise<string> {
-	const digest = image.reference.slice(image.reference.lastIndexOf(':') + 1)
-	const localReference = `nextnode/${project}-${service}:${digest}`
+	const separator = image.reference.lastIndexOf('@')
+	const digest = image.reference.slice(separator + '@sha256:'.length)
+	const localReference = `nextnode/${project}-${service}:sha-${digest}`
 	const reply = await invoke(
 		destination,
-		{ action: 'image', configDigest: image.configDigest, localReference },
+		{
+			action: 'image',
+			configDigest: image.configDigest,
+			sourceReference: `${image.reference.slice(0, separator)}:i-was-a-digest`,
+			localReference,
+		},
 		RELEASE_BUDGET,
 		image.archive,
 	)
@@ -138,9 +144,6 @@ export async function deployToVps(
 		throw new Error('VPS did not confirm the requested revision')
 	return {
 		status: decode.number(reply, 'status'),
-		previous:
-			typeof reply.previous === 'string'
-				? decode.string(reply, 'previous')
-				: null,
+		previous: typeof reply.previous === 'string' ? reply.previous : null,
 	}
 }

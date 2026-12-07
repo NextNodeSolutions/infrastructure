@@ -26,16 +26,21 @@ export function programInstall(profile: InstallProfile): Command {
 	return INSTALL_PROFILES[profile]
 }
 
-// A job installs once, by the kind it was asked for: a profile installed after another
-// makes pnpm discard the first and install everything again.
-const PROFILE_OF_KIND: Record<Declaration['kind'], InstallProfile> = {
-	worker: 'deploying',
-	package: 'plain',
-	hetzner: 'deploying',
+// Build and release install the provider dependencies only for the kinds that use them.
+const PROFILE_OF_KIND: Record<
+	Declaration['kind'],
+	Record<'build' | 'release', InstallProfile>
+> = {
+	worker: { build: 'deploying', release: 'deploying' },
+	package: { build: 'plain', release: 'plain' },
+	hetzner: { build: 'plain', release: 'deploying' },
 }
 
-export function installProfileOf(kind: Declaration['kind']): InstallProfile {
-	return PROFILE_OF_KIND[kind]
+export function installProfileOf(
+	kind: Declaration['kind'],
+	job: 'build' | 'release',
+): InstallProfile {
+	return PROFILE_OF_KIND[kind][job]
 }
 
 // The build of one deployable, through the same executor table the checks build with.

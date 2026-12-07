@@ -2,14 +2,13 @@ import { createHash } from 'node:crypto'
 
 import { R2_OBJECT_PERMISSIONS } from '../domain/hetzner-platform.ts'
 
+import { KEPT, optionsOf } from './pulumi.ts'
+
 import type * as Cloudflare from '@pulumi/cloudflare'
 import type * as Pulumi from '@pulumi/pulumi'
 import type { PublicBucket } from '../domain/hetzner-release.ts'
 import type { PlatformCredentials } from '../domain/platform.ts'
 import type { NamedResource } from '../domain/resources.ts'
-
-const KEPT = { retainOnDelete: true }
-const TOKEN_SCOPE_LENGTH = 12
 
 type StorageSdk = {
 	readonly cloudflare: typeof Cloudflare
@@ -21,6 +20,7 @@ type StoragePlan = {
 	readonly publicBuckets: readonly PublicBucket[]
 	readonly bucketAccess: boolean
 	readonly stack: string
+	readonly bucketImports: Readonly<Record<string, string>>
 }
 
 function bucketScope(account: string, names: readonly string[]): string {
@@ -70,21 +70,16 @@ export function objectStorage(
 			new cloudflare.R2Bucket(
 				bucket.binding,
 				{ accountId, name: bucket.name },
-				KEPT,
+				optionsOf(plan.bucketImports[bucket.binding]),
 			),
 		]),
 	)
 	const domains = makePublicBuckets(cloudflare, plan, buckets)
 	if (!plan.bucketAccess) return {}
 	const resources = bucketScope(accountId, [...buckets.keys()].toSorted())
-	const scope = createHash('sha256')
-		.update(resources)
-		.digest('hex')
-		.slice(0, TOKEN_SCOPE_LENGTH)
 	const token = mintBucketToken(cloudflare, {
 		resources,
-		name: `${plan.stack}-r2-${scope}`,
-		scope,
+		name: `${plan.stack}-r2`,
 		dependencies: [...buckets.values(), ...domains],
 	})
 	return {
@@ -109,13 +104,12 @@ function mintBucketToken(
 	options: {
 		readonly resources: string
 		readonly name: string
-		readonly scope: string
 		readonly dependencies: Pulumi.Resource[]
 	},
 ): Cloudflare.ApiToken {
-	const { name, scope, resources, dependencies } = options
+	const { name, resources, dependencies } = options
 	return new cloudflare.ApiToken(
-		`r2-${scope}`,
+		'r2-access',
 		{
 			name,
 			policies: [

@@ -1,5 +1,7 @@
 import { decoder } from '../domain/decode.ts'
+import { runUrl } from '../domain/run.ts'
 
+import { currentRun } from './environment.ts'
 import { findInPages, refusedBy } from './github-api.ts'
 import { successfulPipelineDeployment } from './github-release-proof.ts'
 import { fieldsOf, isSuccess, recordsOf } from './http.ts'
@@ -74,7 +76,6 @@ export async function createDeployment(
 export type DeploymentStatus = {
 	readonly state: 'in_progress' | 'success' | 'failure'
 	readonly description: string
-	readonly logUrl: string
 	readonly url: string | undefined
 }
 
@@ -86,7 +87,7 @@ export async function reportDeployment(
 	const reply = await api.post(`/deployments/${deployment}/statuses`, {
 		state: status.state,
 		description: status.description.slice(0, LONGEST_DESCRIPTION),
-		log_url: status.logUrl,
+		log_url: runUrl(currentRun()),
 		environment_url: status.url,
 	})
 	if (!isSuccess(reply))

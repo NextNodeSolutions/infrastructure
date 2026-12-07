@@ -32,7 +32,7 @@ export type Convergence = StackConfiguration & {
 	readonly retained: RetainedStores
 }
 
-export type ProviderArchive = {
+type ProviderArchive = {
 	readonly name: string
 	readonly version: string
 	readonly sha256: string
@@ -52,16 +52,16 @@ const BUCKET_TYPE = 'cloudflare:index/r2Bucket:R2Bucket'
 const BUCKET_JURISDICTION = 'default'
 
 // A binding removed from the file leaves its data in the account for a person to delete.
-const KEPT = { retainOnDelete: true }
+export const KEPT = { retainOnDelete: true }
 
 const decode = decoder(message => new Error(`Pulumi: ${message}`))
 
-function optionsOf(importId: string | undefined): CustomResourceOptions {
+export function optionsOf(importId: string | undefined): CustomResourceOptions {
 	return importId ? { ...KEPT, import: importId } : KEPT
 }
 
 // The URNs of the resources the state holds. A top-level URN ends with ::type::name.
-function managedIn(exported: Deployment): readonly string[] {
+export function managedIn(exported: Deployment): readonly string[] {
 	const state = decode.record(exported.deployment, 'the state of the stack')
 	if (!state.resources) return []
 	return decode
@@ -71,7 +71,7 @@ function managedIn(exported: Deployment): readonly string[] {
 
 // A store the account holds and the state lost, as when its binding left the file and
 // came back, is imported with its data instead of created again.
-function importsOf(
+export function importsOf(
 	retained: RetainedStores,
 	managed: readonly string[],
 	accountId: string,

@@ -26,7 +26,6 @@ export type RuntimeService = {
 	readonly route:
 		| {
 				readonly hostname: string
-				readonly healthPath: string
 				readonly certificate: CertificateMaterial | undefined
 		  }
 		| undefined

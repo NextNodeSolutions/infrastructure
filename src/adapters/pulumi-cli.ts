@@ -25,14 +25,14 @@ export async function pinnedArchive(
 	})
 	if (!response.ok) {
 		throw new Error(
-			`Downloading the Pulumi CLI from ${url} answered HTTP ${response.status}: re-run the failed jobs`,
+			`Downloading ${url} answered HTTP ${response.status}: re-run the failed jobs`,
 		)
 	}
 	const archive = Buffer.from(await response.arrayBuffer())
 	const digest = createHash('sha256').update(archive).digest('hex')
 	if (digest !== sha256) {
 		throw new Error(
-			`The Pulumi CLI archive has the digest ${digest}, and the program pins ${sha256}: nothing was installed`,
+			`The archive at ${url} has the digest ${digest}, and the program pins ${sha256}: nothing was installed`,
 		)
 	}
 	return archive

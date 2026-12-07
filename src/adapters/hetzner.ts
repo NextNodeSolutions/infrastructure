@@ -3,8 +3,8 @@ import { isIPv4 } from 'node:net'
 import { decoder } from '../domain/decode.ts'
 import { cloudInit } from '../domain/hetzner-bootstrap.ts'
 import {
-	APP_PROVIDERS,
 	HETZNER_PROVIDER,
+	RANDOM_PROVIDER,
 	VPS_IMAGE,
 } from '../domain/hetzner-platform.ts'
 
@@ -18,6 +18,7 @@ import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
 import type { HetznerCredentials } from '../domain/platform.ts'
 import type { StackConfiguration } from './pulumi.ts'
 
+const CHALLENGE_LENGTH = 48
 const API = 'https://api.hetzner.cloud/v1'
 const PROTECTED = { protect: true, retainOnDelete: true }
 const PUBLIC = ['0.0.0.0/0', '::/0']
@@ -96,7 +97,8 @@ function decodeVps(
 	if (
 		typeof id !== 'string' ||
 		typeof challenge !== 'string' ||
-		!/^[a-zA-Z0-9]{48}$/.test(challenge) ||
+		challenge.length !== CHALLENGE_LENGTH ||
+		!/^[a-zA-Z0-9]+$/.test(challenge) ||
 		!isIPv4(ip)
 	) {
 		throw new Error(
@@ -111,7 +113,7 @@ export async function provisionVps(configuration: Provision): Promise<Vps> {
 	const { assignment } = configuration
 	const stack = await openStack(configuration, [
 		HETZNER_PROVIDER,
-		APP_PROVIDERS[1],
+		RANDOM_PROVIDER,
 	])
 	const outputs = await stack.outputs()
 	const existing = await matchingServer(configuration)
@@ -136,8 +138,6 @@ export async function provisionVps(configuration: Provision): Promise<Vps> {
 		updated.outputs.challenge?.value,
 	)
 }
-
-const CHALLENGE_LENGTH = 48
 
 async function createServer({
 	assignment,

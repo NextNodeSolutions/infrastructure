@@ -181,14 +181,29 @@ export async function hetznerCredentials(
 	return { ...platform, hetznerToken, tailscaleId, tailscaleSecret }
 }
 
+export type RawAppVault = {
+	readonly [Key in keyof typeof APP_VAULT_VARIABLES]: string | undefined
+}
+
+export function takeAppVaultConfig(): RawAppVault {
+	return {
+		project: takeOptionalVariable(APP_VAULT_VARIABLES.project),
+		identity: takeOptionalVariable(APP_VAULT_VARIABLES.identity),
+	}
+}
+
 export async function appSecrets(
 	identity: RunIdentity,
 	platform: RawVaultConfig,
+	app: RawAppVault,
 	names: readonly string[],
 ): Promise<Readonly<Record<string, string>>> {
-	const project = takeOptionalVariable(APP_VAULT_VARIABLES.project)
-	const appIdentity = takeOptionalVariable(APP_VAULT_VARIABLES.identity)
+	const { project, identity: appIdentity } = app
 	if (!names.length) return {}
+	if (!project || !appIdentity)
+		throw new Error(
+			`Hetzner runtime secrets need ${APP_VAULT_VARIABLES.project} and ${APP_VAULT_VARIABLES.identity} set to the repository vault and its identity`,
+		)
 	if (project === platform.project || appIdentity === platform.identity)
 		throw new Error(
 			'Hetzner runtime secrets require a separate repository vault and OIDC identity',

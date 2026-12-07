@@ -9,20 +9,19 @@ import {
 } from '../domain/hetzner-assignment.ts'
 
 import type { HetznerDeclaration } from '../domain/declaration.ts'
+import type { Deployable } from '../domain/deployable.ts'
 import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
-import type { PullRequestEvent } from '../domain/occasion.ts'
-import type { Subject } from '../domain/subject.ts'
 
 export function assignedTarget(
 	root: string,
-	event: PullRequestEvent,
-	subject: Subject,
+	repositoryId: string,
+	deployable: Deployable,
 	declaration: HetznerDeclaration,
 ): VpsAssignment {
 	return assignedVps(
 		readJsonFile(join(root, VPS_ASSIGNMENTS_FILE), VPS_ASSIGNMENTS_FILE),
-		event.repositoryId,
-		subject.deployable,
+		repositoryId,
+		deployable,
 		declaration,
 	)
 }

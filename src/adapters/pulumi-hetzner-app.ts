@@ -3,7 +3,7 @@ import { APP_PROVIDERS } from '../domain/hetzner-platform.ts'
 
 import { maskSecret } from './github.ts'
 import { objectStorage } from './pulumi-hetzner-storage.ts'
-import { openStack } from './pulumi.ts'
+import { KEPT, importsOf, managedIn, openStack, optionsOf } from './pulumi.ts'
 
 import type * as Cloudflare from '@pulumi/cloudflare'
 import type * as Pulumi from '@pulumi/pulumi'
@@ -15,7 +15,7 @@ import type {
 	HetznerRoute,
 	PublicBucket,
 } from '../domain/hetzner-release.ts'
-import type { NamedResource } from '../domain/resources.ts'
+import type { NamedResource, RetainedStores } from '../domain/resources.ts'
 import type { StackConfiguration } from './pulumi.ts'
 
 type Sdk = {
@@ -30,6 +30,8 @@ export type AppProvision = StackConfiguration & {
 	readonly owner: string
 	readonly routes: readonly HetznerRoute[]
 	readonly buckets: readonly NamedResource[]
+	readonly retained: RetainedStores
+	readonly existingRoutes: ReadonlyMap<string, string>
 	readonly publicBuckets: readonly PublicBucket[]
 	readonly bucketAccess: boolean
 	readonly generatedSecrets: readonly string[]
@@ -42,7 +44,7 @@ export type AppResources = {
 }
 
 const decode = decoder(message => new Error(`Pulumi Hetzner app: ${message}`))
-const KEPT = { retainOnDelete: true }
+const DNS_RECORD_TYPE = 'cloudflare:index/dnsRecord:DnsRecord'
 const RECORD_TTL = 60
 const AUTOMATIC_TTL = 1
 const ORIGIN_VALIDITY_DAYS = 5475
@@ -85,13 +87,14 @@ function certificateFor(
 function provisionRoutes(
 	sdk: Sdk,
 	plan: AppProvision,
+	managed: readonly string[],
 ): Record<string, unknown> {
 	return Object.fromEntries(
 		plan.routes.flatMap(route => {
 			const proxied = route.mode === 'proxied'
-			const material = proxied
-				? certificateFor(sdk, route.hostname)
-				: undefined
+			const needsImport = !managed.some(urn =>
+				urn.endsWith(`::${DNS_RECORD_TYPE}::${route.hostname}`),
+			)
 			const record = new sdk.cloudflare.DnsRecord(
 				route.hostname,
 				{
@@ -103,25 +106,15 @@ function provisionRoutes(
 					ttl: proxied ? AUTOMATIC_TTL : RECORD_TTL,
 					comment: plan.owner,
 				},
-				KEPT,
+				optionsOf(
+					needsImport
+						? plan.existingRoutes.get(route.hostname)
+						: undefined,
+				),
 			)
-			return material
-				? [
-						[
-							route.hostname,
-							sdk.pulumi
-								.all([
-									material.certificate,
-									material.privateKey,
-									record.id,
-								])
-								.apply(([certificate, privateKey]) => ({
-									certificate,
-									privateKey,
-								})),
-						],
-					]
-				: []
+			if (!proxied) return []
+			const material = certificateFor(sdk, route.hostname)
+			return [[route.hostname, record.id.apply(() => material)]]
 		}),
 	)
 }
@@ -135,9 +128,15 @@ export async function provisionApp(plan: AppProvision): Promise<AppResources> {
 		import('@pulumi/pulumi'),
 	])
 	const sdk = { cloudflare, random, tls, pulumi }
+	const managed = managedIn(await stack.exportStack())
+	const { buckets: bucketImports } = importsOf(
+		plan.retained,
+		managed,
+		plan.credentials.cloudflareAccount,
+	)
 	const { outputs } = await stack.up({
 		program: async () => {
-			const certificates = provisionRoutes(sdk, plan)
+			const certificates = provisionRoutes(sdk, plan, managed)
 			const secrets = Object.fromEntries(
 				plan.generatedSecrets.map(name => [
 					name,
@@ -151,7 +150,9 @@ export async function provisionApp(plan: AppProvision): Promise<AppResources> {
 			return Promise.resolve({
 				certificates: pulumi.secret(certificates),
 				secrets: pulumi.secret(secrets),
-				objectStorage: pulumi.secret(objectStorage(sdk, plan)),
+				objectStorage: pulumi.secret(
+					objectStorage(sdk, { ...plan, bucketImports }),
+				),
 			})
 		},
 	})

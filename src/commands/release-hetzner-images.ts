@@ -10,12 +10,9 @@ import { stageImage } from '../adapters/hetzner-ssh.ts'
 import { imageArchive } from '../domain/artifact.ts'
 
 import type { Destination } from '../adapters/hetzner-ssh.ts'
-import type {
-	HetznerDeclaration,
-	HetznerService,
-} from '../domain/declaration.ts'
+import type { HetznerService } from '../domain/declaration.ts'
 import type { Fact } from '../domain/deploy-summary.ts'
-import type { Subject } from '../domain/subject.ts'
+import type { HetznerSubject } from '../domain/subject.ts'
 import type { ReleaseContext } from './deploy-job.ts'
 
 type ImageContext = Pick<ReleaseContext, 'event' | 'artifact'> & {
@@ -26,7 +23,7 @@ type ImageContext = Pick<ReleaseContext, 'event' | 'artifact'> & {
 
 export async function prepareImages(
 	{ token, event, artifact, destination, project }: ImageContext,
-	subject: Subject & { readonly declaration: HetznerDeclaration },
+	subject: HetznerSubject,
 ): Promise<{
 	readonly images: ReadonlyMap<string, string>
 	readonly facts: readonly Fact[]

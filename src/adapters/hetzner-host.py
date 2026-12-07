@@ -3,12 +3,15 @@
 
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -20,7 +23,8 @@ CADDY = ROOT / 'caddy' / 'config'
 PROJECT = re.compile(r'app-[0-9]+-[a-z0-9-]+\Z')
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}\Z')
-IMAGE = re.compile(r'nextnode/app-[0-9]+-[a-z0-9-]+-[a-z0-9-]+:[a-f0-9]{64}\Z')
+IMAGE = re.compile(r'nextnode/app-[0-9]+-[a-z0-9-]+-[a-z0-9-]+:sha-[a-f0-9]{64}\Z')
+REGISTRY_IMAGE = re.compile(r'ghcr\.io/[a-z0-9_./-]+:i-was-a-digest\Z')
 
 
 def run(*command, input_file=None):
@@ -44,34 +48,62 @@ def record(path):
 
 
 def compose(path, *command):
-    return run('/usr/bin/docker', 'compose', '--file', str(path / 'compose.json'), *command)
+    return run('/usr/bin/docker', 'compose', '--env-file', '/dev/null',
+               '--file', str(path / 'compose.json'), *command)
+
+
+def verify_image_archive(archive, digest, source):
+    with tarfile.open(fileobj=archive) as image:
+        members = image.getmembers()
+        if len({member.name for member in members}) != len(members):
+            raise RuntimeError('image archive contains duplicate paths')
+        manifest = image.extractfile('manifest.json')
+        if manifest is None:
+            raise RuntimeError('image archive is missing its manifest')
+        with manifest:
+            entries = json.load(manifest)
+        if len(entries) != 1 or entries[0]['RepoTags'] != [source]:
+            raise RuntimeError('image archive differs from the verified registry reference')
+        member = image.getmember(entries[0]['Config'])
+        if not member.isfile():
+            raise RuntimeError('image configuration must be a file')
+        config = image.extractfile(member)
+        if config is None:
+            raise RuntimeError('image archive is missing its configuration')
+        with config:
+            actual = f"sha256:{hashlib.file_digest(config, 'sha256').hexdigest()}"
+        if actual != digest:
+            raise RuntimeError('image configuration differs from the verified registry manifest')
 
 
 def load_image(request):
     digest = request['configDigest']
+    source = request['sourceReference']
     image = request['localReference']
-    if not DIGEST.fullmatch(digest) or not IMAGE.fullmatch(image):
+    if not DIGEST.fullmatch(digest) or not IMAGE.fullmatch(image) or not REGISTRY_IMAGE.fullmatch(source):
         raise RuntimeError('invalid platform image ID or reference')
-    with subprocess.Popen(['/usr/bin/docker', 'image', 'load', '--quiet'], stdin=subprocess.PIPE,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as docker:
-        shutil.copyfileobj(sys.stdin.buffer, docker.stdin)
-        docker.stdin.close()
-        if docker.wait(timeout=300):
-            raise RuntimeError('Docker could not import the verified image archive')
-    actual = run('/usr/bin/docker', 'image', 'inspect', '--format', '{{.Id}}', digest)
-    if actual != digest:
-        raise RuntimeError('imported image configuration differs from the verified registry manifest')
-    run('/usr/bin/docker', 'image', 'tag', digest, image)
+    with tempfile.TemporaryFile(dir=ROOT) as archive:
+        shutil.copyfileobj(sys.stdin.buffer, archive)
+        archive.seek(0)
+        verify_image_archive(archive, digest, source)
+        archive.seek(0)
+        run('/usr/bin/docker', 'image', 'load', '--quiet', input_file=archive)
+    run('/usr/bin/docker', 'image', 'tag', source, image)
 
 
-def compose_service(service):
+def service_alias(path, service):
+    name = f'{path.name}/{service}'
+    return 'service-' + hashlib.sha256(name.encode()).hexdigest()[:32]
+
+
+def compose_service(service, alias):
     return {
         'image': service['image'],
         'pull_policy': 'never',
         'restart': 'unless-stopped',
         'cap_drop': ['ALL'],
         'security_opt': ['no-new-privileges:true'],
-        'ports': [f"127.0.0.1::{service['port']}"],
+        'networks': {'default': {'aliases': [alias]}},
         'environment': {
             name: value.replace('$', '$$') for name, value in service['environment'].items()
         },
@@ -116,7 +148,20 @@ def reload_caddy():
           '--address', 'unix//run/nextnode/admin.sock')
 
 
-def route_lines(path, revision, route, port):
+def caddy_connected(path):
+    containers = json.loads(run('/usr/bin/docker', 'network', 'inspect', '--format',
+                                '{{json .Containers}}', f'{path.name}_default')) or {}
+    return any(container['Name'] == 'nextnode-caddy' for container in containers.values())
+
+
+def service_address(path, name):
+    container = compose(path, 'ps', '--quiet', name)
+    template = '{{(index .NetworkSettings.Networks "' + path.name + '_default").IPAddress}}'
+    address = run('/usr/bin/docker', 'container', 'inspect', '--format', template, container)
+    return ipaddress.IPv4Address(address)
+
+
+def route_lines(path, revision, route, upstream):
     hostname = route['hostname']
     lines = [f'{hostname} {{']
     if material := route.get('certificate'):
@@ -125,7 +170,7 @@ def route_lines(path, revision, route, port):
         write(CADDY / f'{base}.key', material['privateKey'])
         lines.append(f'  tls /etc/caddy/{base}.crt /etc/caddy/{base}.key')
     lines.extend([f'  header X-NextNode-Revision {revision}',
-                  f'  reverse_proxy 127.0.0.1:{port}', '}'])
+                  f'  reverse_proxy {upstream}', '}'])
     return lines
 
 
@@ -133,7 +178,8 @@ def apply(path, request, first=False):
     revision = request['revision']
     services = request['services']
     configuration = {'name': path.name, 'services': {
-        service['name']: compose_service(service) for service in services
+        service['name']: compose_service(service, service_alias(path, service['name']))
+        for service in services
     }}
     write(path / 'compose.json', json.dumps(configuration))
     routes = []
@@ -141,18 +187,18 @@ def apply(path, request, first=False):
     for service in services:
         name = service['name']
         compose(path, 'up', '--detach', '--no-deps', name)
-        port = compose(path, 'port', name, str(service['port'])).removeprefix('127.0.0.1:')
-        if not port.isdecimal():
-            raise RuntimeError(f'{name} has no loopback port')
-        check_health(f"http://127.0.0.1:{port}{service['healthPath']}", 60)
+        port = service['port']
+        check_health(f"http://{service_address(path, name)}:{port}{service['healthPath']}", 60)
         if route := service.get('route'):
-            lines.extend(route_lines(path, revision, route, port))
-            routes.append(route)
+            lines.extend(route_lines(path, revision, route, f'{service_alias(path, name)}:{port}'))
+            routes.append((route['hostname'], service['healthPath']))
+    if not caddy_connected(path):
+        run('/usr/bin/docker', 'network', 'connect', f'{path.name}_default', 'nextnode-caddy')
     write(CADDY / f'{path.name}.conf', '\n'.join(lines))
     reload_caddy()
     status = 200
-    for route in routes:
-        status = check_health(f"https://{route['hostname']}{route['healthPath']}",
+    for hostname, health_path in routes:
+        status = check_health(f"https://{hostname}{health_path}",
                               180 if first else 30, revision)
     compose(path, 'up', '--detach', '--remove-orphans')
     return status
@@ -166,6 +212,9 @@ def restore(path, previous):
     fragment.unlink(missing_ok=True)
     reload_caddy()
     if (path / 'compose.json').exists():
+        networks = run('/usr/bin/docker', 'network', 'ls', '--format', '{{.Name}}').splitlines()
+        if f'{path.name}_default' in networks and caddy_connected(path):
+            run('/usr/bin/docker', 'network', 'disconnect', f'{path.name}_default', 'nextnode-caddy')
         compose(path, 'down')
     return 'removed the first unhealthy application release'
 
@@ -187,10 +236,10 @@ def release(request):
     try:
         status = apply(path, request, first=previous is None)
         write(active, json.dumps(request))
-    except (RuntimeError, OSError, subprocess.SubprocessError) as failure:
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as failure:
         try:
             restored = restore(path, previous)
-        except (RuntimeError, OSError, subprocess.SubprocessError) as rollback:
+        except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as rollback:
             raise RuntimeError(f'Deploy failed: {failure}. Rollback failed: {rollback}') from rollback
         pending.unlink()
         raise RuntimeError(f'Deploy failed: {failure}. Rollback {restored}.') from failure
@@ -210,7 +259,8 @@ def main():
         request = json.loads(sys.stdin.buffer.readline())
         match request['action']:
             case 'ready':
-                result = {'ready': True}
+                with Path(__file__).open('rb') as program:
+                    result = {'ready': True, 'programDigest': hashlib.file_digest(program, 'sha256').hexdigest()}
             case 'image':
                 load_image(request)
                 result = {'loaded': request['localReference']}
@@ -224,6 +274,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError, tarfile.TarError) as error:
         print(f'NextNode host: {error}', file=sys.stderr)
         sys.exit(1)

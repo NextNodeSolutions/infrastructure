@@ -38,7 +38,12 @@ export async function deployVerify(): Promise<void> {
 	const artifact = artifactDirectory(workspace)
 	refuseAnythingButFiles(artifact)
 	if (subject.declaration.kind === 'hetzner') {
-		assignedTarget(root, event, subject, subject.declaration)
+		assignedTarget(
+			root,
+			event.repositoryId,
+			subject.deployable,
+			subject.declaration,
+		)
 		refuseUnexpectedImages(artifact, subject.declaration)
 	}
 	writeOutputs(verifyOutputs(root, subject.declaration.kind))

@@ -40,9 +40,7 @@ export type HetznerService = {
 	readonly context: string
 	readonly dockerfile: string
 	readonly port: number
-	readonly route:
-		| { readonly hostname: string; readonly healthPath: string }
-		| undefined
+	readonly route: { readonly hostname: string } | undefined
 	readonly healthPath: string
 	readonly dependsOn: readonly string[]
 	readonly secrets: readonly string[]

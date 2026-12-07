@@ -18,22 +18,25 @@ export const HETZNER_PROVIDER = {
 	version: '1.43.4',
 	sha256: '9829154fda21be19259b3c5f05896e6e64f5b672a70a002ca323933ad2e7c47c',
 } as const
+const CLOUDFLARE_PROVIDER = {
+	name: 'cloudflare',
+	version: '6.24.0',
+	sha256: '1b59527bfa35d0990d2fe6fa61adb1d32d671374672b7d0821c90e7ff6f1c25a',
+} as const
+export const RANDOM_PROVIDER = {
+	name: 'random',
+	version: '4.21.6',
+	sha256: 'd23098a615cd8590e026ec3d36c95f00617d93b0af14164162b81cf1af808174',
+} as const
+const TLS_PROVIDER = {
+	name: 'tls',
+	version: '5.6.3',
+	sha256: '0992fed36ad12323f1acb37ece0fb5eb7419821a96df823c1b5fa0be5d42bd44',
+} as const
 export const APP_PROVIDERS = [
-	{
-		name: 'cloudflare',
-		version: '6.24.0',
-		sha256: '1b59527bfa35d0990d2fe6fa61adb1d32d671374672b7d0821c90e7ff6f1c25a',
-	},
-	{
-		name: 'random',
-		version: '4.21.6',
-		sha256: 'd23098a615cd8590e026ec3d36c95f00617d93b0af14164162b81cf1af808174',
-	},
-	{
-		name: 'tls',
-		version: '5.6.3',
-		sha256: '0992fed36ad12323f1acb37ece0fb5eb7419821a96df823c1b5fa0be5d42bd44',
-	},
+	CLOUDFLARE_PROVIDER,
+	RANDOM_PROVIDER,
+	TLS_PROVIDER,
 ] as const
 
 export const R2_OBJECT_PERMISSIONS = [

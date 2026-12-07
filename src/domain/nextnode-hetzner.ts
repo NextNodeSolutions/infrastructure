@@ -110,7 +110,7 @@ export function decodeHetzner(
 ): HetznerDeclaration {
 	const { decode, refuse } = decoding
 	decode.onlyKeys(fields, HETZNER_KEYS, 'a Hetzner declaration')
-	const deploy = decode.optionalRecord(fields, 'deploy') ?? {}
+	const deploy = decode.record(fields.deploy, 'deploy')
 	decode.onlyKeys(deploy, ['vps', 'health'], 'deploy')
 	const vps = decode.string(deploy, 'vps')
 	if (!validLabel(vps))
