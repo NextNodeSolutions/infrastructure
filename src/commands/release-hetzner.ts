@@ -1,0 +1,235 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { scratchDirectory } from '../adapters/artifact-files.ts'
+import { accountOf } from '../adapters/cloudflare-api.ts'
+import { inGroup } from '../adapters/github.ts'
+import { connectVps, deployToVps } from '../adapters/hetzner-ssh.ts'
+import { provisionVps } from '../adapters/hetzner.ts'
+import { provisionApp } from '../adapters/pulumi-hetzner-app.ts'
+import { appSecrets, hetznerCredentials } from '../adapters/vault.ts'
+import { short } from '../domain/deploy-selection.ts'
+import { VPS_PROGRAM } from '../domain/hetzner-platform.ts'
+
+import { assignedTarget, refuseUnexpectedImages } from './hetzner-job.ts'
+import { claimHetznerResources } from './release-hetzner-claims.ts'
+import { prepareImages } from './release-hetzner-images.ts'
+
+import type {
+	AppProvision,
+	AppResources,
+} from '../adapters/pulumi-hetzner-app.ts'
+import type { StackConfiguration } from '../adapters/pulumi.ts'
+import type { HetznerDeclaration } from '../domain/declaration.ts'
+import type { Fact, Released } from '../domain/deploy-summary.ts'
+import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
+import type { HetznerRoute, RuntimeService } from '../domain/hetzner-release.ts'
+import type { HetznerCredentials } from '../domain/platform.ts'
+import type { Subject } from '../domain/subject.ts'
+import type { ReleaseContext } from './deploy-job.ts'
+
+function runtimeServices(
+	declaration: HetznerDeclaration,
+	app: AppResources,
+	external: Readonly<Record<string, string>>,
+	images: ReadonlyMap<string, string>,
+): readonly RuntimeService[] {
+	return declaration.services.map(service => {
+		const { name, port, healthPath, route } = service
+		const image = images.get(name)
+		if (!image) throw new Error(`No image was staged for ${name}`)
+		const secrets = [
+			...service.secrets.map(key => [key, external[key]] as const),
+			...service.generatedSecrets.map(
+				key => [key, app.generatedSecrets[key]] as const,
+			),
+		]
+		const values = secrets.map(([key, value]) => {
+			if (typeof value !== 'string' || value.includes('\0'))
+				throw new Error(`No usable secret value for ${key} on ${name}`)
+			return [key, value] as const
+		})
+		return {
+			name,
+			port,
+			image,
+			healthPath,
+			environment: {
+				...declaration.variables,
+				...(service.needsR2 && app.objectStorage),
+				...Object.fromEntries(values),
+			},
+			route: route
+				? { ...route, certificate: app.certificates[route.hostname] }
+				: undefined,
+		}
+	})
+}
+
+type HetznerContext = ReleaseContext & {
+	readonly token: string
+	readonly refuseStaleRelease: () => Promise<void>
+}
+
+type HetznerSubject = Subject & { readonly declaration: HetznerDeclaration }
+
+async function openDestination(
+	context: HetznerContext,
+	assignment: VpsAssignment,
+	configuration: StackConfiguration & {
+		readonly credentials: HetznerCredentials
+	},
+): Promise<{
+	readonly vps: Awaited<ReturnType<typeof provisionVps>>
+	readonly destination: Awaited<ReturnType<typeof connectVps>>
+}> {
+	const vps = await inGroup('Provision the assigned VPS', () =>
+		provisionVps({
+			...configuration,
+			project: 'nextnode-hetzner-vps',
+			stack: assignment.id,
+			assignment,
+			workDirectory: scratchDirectory('pulumi-vps'),
+			hostProgram: readFileSync(join(context.root, VPS_PROGRAM), 'utf8'),
+		}),
+	)
+	const destination = await inGroup(
+		'Verify the assigned VPS over Tailscale SSH',
+		() => connectVps(vps, context.root),
+	)
+	return { vps, destination }
+}
+
+async function appResources(
+	subject: HetznerSubject,
+	provision: Omit<
+		AppProvision,
+		'buckets' | 'bucketAccess' | 'generatedSecrets'
+	>,
+): Promise<AppResources> {
+	const { services } = subject.declaration
+	return inGroup('Provision DNS, TLS and application resources', () =>
+		provisionApp({
+			...provision,
+			buckets: subject.resources.buckets,
+			bucketAccess: services.some(service => service.needsR2),
+			generatedSecrets: [
+				...new Set(
+					services.flatMap(service => service.generatedSecrets),
+				),
+			],
+		}),
+	)
+}
+
+async function prepareHetzner(
+	subject: HetznerSubject,
+	context: HetznerContext,
+): Promise<Prepared> {
+	const { root, event, artifact, identity, vault } = context
+	const {
+		declaration,
+		deployable: { name },
+	} = subject
+	const assignment = assignedTarget(root, event, subject, declaration)
+	refuseUnexpectedImages(artifact, declaration)
+	const credentials = await hetznerCredentials(identity, vault)
+	const claims = await claimHetznerResources(
+		accountOf(credentials),
+		subject,
+		event.repositoryId,
+		assignment,
+	)
+	const external = await appSecrets(
+		identity,
+		vault,
+		declaration.services.flatMap(service => service.secrets),
+	)
+	const stack = {
+		project: `nextnode-hetzner-${event.repositoryId}`,
+		stack: name,
+		backend: claims.backend,
+		credentials,
+		workDirectory: scratchDirectory('pulumi-app'),
+	}
+	const server = await openDestination(context, assignment, stack)
+	const project = `app-${event.repositoryId}-${name}`
+	const { images, facts } = await prepareImages(
+		{ ...context, destination: server.destination, project },
+		subject,
+	)
+	const app = await appResources(subject, {
+		...stack,
+		...claims,
+		ip: server.vps.ip,
+	})
+	return {
+		...server,
+		project,
+		facts,
+		routes: claims.routes,
+		services: runtimeServices(declaration, app, external, images),
+	}
+}
+
+type Prepared = Awaited<ReturnType<typeof openDestination>> & {
+	readonly project: string
+	readonly facts: readonly Fact[]
+	readonly routes: readonly HetznerRoute[]
+	readonly services: readonly RuntimeService[]
+}
+
+export async function releaseHetzner(
+	subject: HetznerSubject,
+	context: HetznerContext,
+): Promise<Released> {
+	const prepared = await prepareHetzner(subject, context)
+	const { destination, project, services } = prepared
+	await context.refuseStaleRelease()
+	const deployed = await inGroup(
+		'Deploy and check all service health endpoints',
+		() =>
+			deployToVps(destination, {
+				project,
+				revision: context.event.headSha,
+				services,
+			}),
+	)
+	return describeRelease(subject, context.event.headSha, prepared, deployed)
+}
+
+function describeRelease(
+	subject: HetznerSubject,
+	revision: string,
+	{ vps, facts, routes }: Prepared,
+	deployed: Awaited<ReturnType<typeof deployToVps>>,
+): Released {
+	const {
+		deployable: { name },
+		declaration: { hostname },
+	} = subject
+	const url = `https://${hostname}`
+	return {
+		name,
+		url,
+		facts: [
+			['Address', url],
+			['Commit', `\`${short(revision)}\``],
+			['VPS', `\`${vps.hostname}\` (Hetzner server ${vps.id})`],
+			['Health', `HTTP ${deployed.status}`],
+			[
+				'Previous revision',
+				deployed.previous
+					? `\`${short(deployed.previous)}\``
+					: 'First deployment',
+			],
+			...routes.map((route): Fact => [
+				route.hostname,
+				route.mode === 'proxied'
+					? 'Cloudflare proxy, Full (strict)'
+					: 'DNS-only, Caddy ACME',
+			]),
+			...facts,
+		],
+	}
+}

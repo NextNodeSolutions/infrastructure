@@ -156,6 +156,23 @@ export type PlatformCredentials = {
 	readonly [Name in keyof typeof PLATFORM_SECRETS]: string
 }
 
+export const HETZNER_SECRETS = {
+	hetznerToken: 'HETZNER_API_TOKEN',
+	tailscaleId: 'TS_OAUTH_CLIENT_ID',
+	tailscaleSecret: 'TS_OAUTH_SECRET',
+} as const
+
+export const APP_VAULT_VARIABLES = {
+	identity: 'NEXTNODE_APP_INFISICAL_IDENTITY_ID',
+	project: 'NEXTNODE_APP_INFISICAL_PROJECT_ID',
+} as const
+
+export const APP_VAULT_AUDIENCE = 'nextnode-app-deploy'
+
+export type HetznerCredentials = PlatformCredentials & {
+	readonly [Name in keyof typeof HETZNER_SECRETS]: string
+}
+
 export type CloudflareCredentials = Pick<
 	PlatformCredentials,
 	'cloudflareToken' | 'cloudflareAccount'

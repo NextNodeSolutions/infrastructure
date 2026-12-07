@@ -23,6 +23,7 @@ import {
 	refuseStale,
 	requestedDeployable,
 } from './deploy-job.ts'
+import { releaseHetzner } from './release-hetzner.ts'
 import { releasePackage } from './release-package.ts'
 import { committedSubject } from './release-subject.ts'
 import { releaseWorker } from './release-worker.ts'
@@ -45,23 +46,31 @@ export async function deployRelease(): Promise<void> {
 	refuseUnlessStanding(event)
 	const requested = requestedDeployable()
 	const root = programRoot()
-	await refuseStale(
-		api,
-		{ name: requested.name, commit: event.headSha },
-		event.defaultBranch,
-	)
+	const target = { name: requested.name, commit: event.headSha }
+	const refuseStaleRelease = (): Promise<void> =>
+		refuseStale(api, target, event.defaultBranch)
+	await refuseStaleRelease()
 	await installDependencies(root, installProfileOf(requested.kind))
 	const subject = await committedSubject(api, event, requested)
-	const { name } = subject.deployable
 	const artifact = artifactDirectory(workspace)
 	refuseAnythingButFiles(artifact)
 	const context = { event, root, artifact, identity, vault }
 	const { declaration } = subject
-	await recorded(api, { name, commit: event.headSha }, () =>
-		declaration.kind === 'package'
-			? releasePackage(subject, declaration, context)
-			: releaseWorker(subject, declaration, context),
-	)
+	await recorded(api, target, () => {
+		switch (declaration.kind) {
+			case 'package':
+				return releasePackage(subject, declaration, context)
+			case 'worker':
+				return releaseWorker(subject, declaration, context)
+			case 'hetzner':
+				return releaseHetzner(
+					{ ...subject, declaration },
+					{ ...context, token: api.token, refuseStaleRelease },
+				)
+			default:
+				throw new Error('Unsupported deployable declaration')
+		}
+	})
 }
 
 type Outcome = Pick<DeploymentStatus, 'state' | 'description' | 'url'>

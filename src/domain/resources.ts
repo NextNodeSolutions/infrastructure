@@ -2,7 +2,7 @@ import { declarationFile } from './deployable.ts'
 import { STATE_BUCKET } from './platform.ts'
 import { refusal } from './refusal.ts'
 
-import type { WorkerDeclaration } from './declaration.ts'
+import type { HetznerDeclaration, WorkerDeclaration } from './declaration.ts'
 import type { Deployable } from './deployable.ts'
 
 export type NamedResource = {
@@ -35,7 +35,7 @@ const LONGEST_NAME = 63
 
 export function resourcePlan(
 	deployable: Deployable,
-	declaration: WorkerDeclaration,
+	declaration: WorkerDeclaration | HetznerDeclaration,
 ): ResourcePlan {
 	const file = declarationFile(deployable.directory)
 	const named = (binding: string): NamedResource => {
@@ -57,9 +57,10 @@ export function resourcePlan(
 		)
 	}
 	return {
-		databases: declaration.databases.map(database =>
-			named(database.binding),
-		),
+		databases:
+			declaration.kind === 'worker'
+				? declaration.databases.map(database => named(database.binding))
+				: [],
 		buckets,
 	}
 }

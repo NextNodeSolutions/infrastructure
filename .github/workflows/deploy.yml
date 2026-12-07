@@ -106,6 +106,7 @@ jobs:
             contents: read
             deployments: write
             id-token: write
+            packages: write
         strategy:
             fail-fast: false
             matrix:
@@ -136,6 +137,7 @@ jobs:
                   audience: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_AUDIENCE }}
                   tags: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_TAGS }}
                   use-cache: 'false'
+                  version: 1.106.4
             - env:
                   GITHUB_TOKEN: ${{ github.token }}
                   DEPLOYABLE: ${{ toJSON(matrix) }}
@@ -143,4 +145,6 @@ jobs:
                   NEXTNODE_DEPLOY_INFISICAL_URL: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL }}
                   NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID }}
                   NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID }}
+                  NEXTNODE_APP_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_APP_INFISICAL_IDENTITY_ID }}
+                  NEXTNODE_APP_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_APP_INFISICAL_PROJECT_ID }}
               run: node "$PROGRAM/src/cli.ts" deploy-release

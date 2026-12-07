@@ -45,9 +45,9 @@ export function subjectOf(
 		declaration,
 		manifest,
 		resources:
-			declaration.kind === 'worker'
-				? resourcePlan(deployable, declaration)
-				: NO_RESOURCES,
+			declaration.kind === 'package'
+				? NO_RESOURCES
+				: resourcePlan(deployable, declaration),
 	}
 }
 

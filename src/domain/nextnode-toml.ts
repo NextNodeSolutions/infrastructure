@@ -1,5 +1,6 @@
 import { PACKAGE_ACCESSES } from './declaration.ts'
 import { decoder } from './decode.ts'
+import { decodeHetzner, HETZNER_KEY } from './nextnode-hetzner.ts'
 import { decodeWorker, WORKER_KEYS } from './nextnode-worker.ts'
 import { refusal } from './refusal.ts'
 
@@ -14,10 +15,17 @@ export function decodeNextnodeToml(parsed: unknown, file: string): Declaration {
 	const refuse = (message: string): Refusal => refusal(file, message)
 	const decoding = { decode: decoder(refuse, 'a table'), refuse }
 	const fields = decoding.decode.record(parsed, 'the file')
-	decoding.decode.onlyKeys(fields, [...WORKER_KEYS, PACKAGE_KEY], 'the file')
+	decoding.decode.onlyKeys(
+		fields,
+		[...WORKER_KEYS, PACKAGE_KEY, HETZNER_KEY],
+		'the file',
+	)
 	const packageFields = decoding.decode.optionalRecord(fields, PACKAGE_KEY)
-	if (!packageFields) return decodeWorker(fields, decoding)
-	return decodePackage(fields, packageFields, decoding)
+	if (packageFields) return decodePackage(fields, packageFields, decoding)
+	const hetzner = decoding.decode.optionalRecord(fields, HETZNER_KEY)
+	return hetzner
+		? decodeHetzner(fields, hetzner, decoding)
+		: decodeWorker(fields, decoding)
 }
 
 function decodePackage(

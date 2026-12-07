@@ -5,7 +5,12 @@ export const ARTIFACT = {
 	assets: 'assets',
 	migrations: 'migrations',
 	package: 'package',
+	images: 'images',
 } as const
+
+export function imageArchive(service: string): string {
+	return `${ARTIFACT.images}/${service}.tar`
+}
 
 const EXTENSION = /\.[^./]+$/
 

@@ -16,9 +16,10 @@ import { runInOrder, stream } from '../adapters/processes.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
 import { prepareWrangler } from '../adapters/wrangler.ts'
-import { ARTIFACT, migrationsOf } from '../domain/artifact.ts'
+import { ARTIFACT, imageArchive, migrationsOf } from '../domain/artifact.ts'
 import { INSTALL } from '../domain/commands.ts'
 import {
+	buildImage,
 	bundle,
 	deployableBuild,
 	installProfileOf,
@@ -35,7 +36,11 @@ import { bundlingConfig } from '../domain/wrangler-config.ts'
 
 import { artifactDirectory, requestedDeployable } from './deploy-job.ts'
 
-import type { WorkerDeclaration } from '../domain/declaration.ts'
+import type {
+	Declaration,
+	HetznerDeclaration,
+	WorkerDeclaration,
+} from '../domain/declaration.ts'
 import type { Fact } from '../domain/deploy-summary.ts'
 import type { DeployEntry } from '../domain/deployable.ts'
 
@@ -63,14 +68,22 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 	const project = requiredVariable('GITHUB_WORKSPACE')
 	const artifact = artifactDirectory(project)
 	const root = programRoot()
-	await installDependencies(root, installProfileOf(entry.kind))
+	await installDependencies(
+		root,
+		entry.kind === 'hetzner' ? 'plain' : installProfileOf(entry.kind),
+	)
 	const subject = await readSubject(
 		project,
 		readPullRequestEvent().repository,
 		entry.directory,
 	)
-	await inGroup('Install dependencies', () => stream(INSTALL, project))
-	await runInOrder(deployableBuild(entry, subject.manifest.scripts), project)
+	if (subject.declaration.kind !== 'hetzner') {
+		await inGroup('Install dependencies', () => stream(INSTALL, project))
+		await runInOrder(
+			deployableBuild(entry, subject.manifest.scripts),
+			project,
+		)
+	}
 	const staging = {
 		programRoot: root,
 		name: entry.name,
@@ -78,11 +91,44 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 		file: declarationFile(entry.directory),
 		staged: scratchDirectory('artifact'),
 	}
-	const staged = await (subject.declaration.kind === 'package'
-		? stagePackage(staging)
-		: stageWorker(staging, subject.declaration))
+	const staged = await stage(staging, subject.declaration)
 	moveDirectory(staging.staged, artifact)
 	return staged
+}
+
+function stage(
+	staging: Staging,
+	declaration: Declaration,
+): Promise<readonly Fact[]> {
+	switch (declaration.kind) {
+		case 'package':
+			return stagePackage(staging)
+		case 'worker':
+			return stageWorker(staging, declaration)
+		case 'hetzner':
+			return stageImages(staging, declaration)
+		default:
+			throw new Error('Unsupported deployable declaration')
+	}
+}
+
+async function stageImages(
+	staging: Staging,
+	{ services }: HetznerDeclaration,
+): Promise<readonly Fact[]> {
+	const { directory, file, staged } = staging
+	emptyDirectory(join(staged, ARTIFACT.images))
+	const commands = services.map(service =>
+		buildImage(
+			confinedPath(directory, service.context, file),
+			confinedPath(directory, service.dockerfile, file),
+			join(staged, imageArchive(service.name)),
+		),
+	)
+	await inGroup('Build container images', () =>
+		runInOrder(commands, directory),
+	)
+	return services.map(({ name }) => ['Container image', `\`${name}\``])
 }
 
 async function stagePackage(staging: Staging): Promise<readonly Fact[]> {

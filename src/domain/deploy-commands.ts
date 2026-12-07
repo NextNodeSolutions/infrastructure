@@ -31,6 +31,7 @@ export function programInstall(profile: InstallProfile): Command {
 const PROFILE_OF_KIND: Record<Declaration['kind'], InstallProfile> = {
 	worker: 'deploying',
 	package: 'plain',
+	hetzner: 'deploying',
 }
 
 export function installProfileOf(kind: Declaration['kind']): InstallProfile {
@@ -48,6 +49,27 @@ export function deployableBuild(
 		executor: entry.executor,
 		packages: [entry.package],
 	})
+}
+
+export function buildImage(
+	context: string,
+	dockerfile: string,
+	archive: string,
+): Command {
+	return {
+		program: 'docker',
+		args: [
+			'buildx',
+			'build',
+			'--platform=linux/amd64',
+			'--output',
+			`type=docker,dest=${archive}`,
+			'--file',
+			dockerfile,
+			'--',
+			context,
+		],
+	}
 }
 
 export function pack(destination: string): Command {

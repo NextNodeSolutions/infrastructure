@@ -1,6 +1,6 @@
 # Deployment
 
-How a merge into a repository's default branch becomes a live Cloudflare Worker or a published npm package: which workflows start, what each job holds, what gets selected, how failures and rollbacks behave, and how the trust boundary is enforced. What a project declares is in [nextnode-toml.md](nextnode-toml.md). The rules governing changes to this repository are in [AGENTS.md](../AGENTS.md).
+How a merge into a repository's default branch becomes a live Cloudflare Worker or Hetzner service, or a published npm package: which workflows start, what each job holds, what gets selected, how failures and rollbacks behave, and how the trust boundary is enforced. What a project declares is in [nextnode-toml.md](nextnode-toml.md). The rules governing changes to this repository are in [AGENTS.md](../AGENTS.md).
 
 ## The standing pull request
 
@@ -18,8 +18,8 @@ sequenceDiagram
 
 Each repository keeps one **standing pull request** open from its default branch (`main`) into `deployments`, a branch that never moves. Every merge into the default branch advances the head of that pull request and starts deployment runs for that commit.
 
-- **Cloudflare Workers** deploy exclusively through the ruleset-required `Deploy` workflow ([.github/workflows/deploy.yml](../.github/workflows/deploy.yml)). Keeping Worker credentials reserved to the ruleset prevents any repository-authored workflow from inheriting the vault identity.
-- **npm packages** publish through the shared `Publish npm packages` workflow ([.github/workflows/publish-npm.yml](../.github/workflows/publish-npm.yml)), called by the package repository's own `.github/workflows/deploy.yml` on `pull_request`. npm Trusted Publishing matches the calling workflow file (`deploy.yml`) in the package repository. When `.github/workflows/deploy.yml` calls `publish-npm.yml@main`, the ruleset `Deploy` run automatically skips npm packages and leaves them to `Publish npm packages`, while `Publish npm packages` skips Workers and holds no vault or Tailscale access.
+- **Cloudflare Workers and Hetzner applications** deploy exclusively through the ruleset-required `Deploy` workflow ([.github/workflows/deploy.yml](../.github/workflows/deploy.yml)). Keeping Worker credentials reserved to the ruleset prevents any repository-authored workflow from inheriting the vault identity.
+- **npm packages** publish through the shared `Publish npm packages` workflow ([.github/workflows/publish-npm.yml](../.github/workflows/publish-npm.yml)), called by the package repository's own `.github/workflows/deploy.yml` on `pull_request`. npm Trusted Publishing matches the calling workflow file (`deploy.yml`) in the package repository. When `.github/workflows/deploy.yml` calls `publish-npm.yml@main`, the ruleset `Deploy` run automatically skips npm packages and leaves them to `Publish npm packages`, while `Publish npm packages` skips Workers and Hetzner applications and holds no vault or Tailscale access.
 
 Nobody creates `deployments` or the standing pull request by hand. `Deploy plan` runs on every pull request into the default branch. When the repository declares at least one `nextnode.toml` and the standing pull request is missing, its second job creates `deployments` one commit behind the default branch and opens the standing pull request — provided the pull request was opened from a branch of the same repository by an actor other than `dependabot[bot]` (GitHub gives forks and Dependabot read-only tokens regardless of requested job permissions). The `Deploy` ruleset blocks updates, deletions, and force-pushes on `deployments`, so the standing pull request can never merge and its base never moves.
 
@@ -67,7 +67,7 @@ Each `nextnode.toml` and adjacent `package.json` defines one deployable, named o
 
 ```mermaid
 flowchart TD
-    A[A deployable at the commit] -->|Worker| B{Last verified successful deployment}
+    A[A deployable at the commit] -->|Worker or Hetzner| B{Last verified successful deployment}
     A -->|npm package| P{Registry has this version}
     B -->|none| Y[Wanted]
     B -->|this commit| N[Skipped, with reason in summary]
@@ -81,7 +81,7 @@ flowchart TD
     P -->|no| R
 ```
 
-For a Worker, the baseline is the most recent GitHub deployment record in the deployable's environment whose `success` status passes [src/adapters/github-release-proof.ts](../src/adapters/github-release-proof.ts): its `log_url` must identify a `pull_request` run of the ruleset-required `.github/workflows/deploy.yml` at the same `head_sha` with a successful `Release <deployable>` job across its attempts. A project-authored workflow cannot forge that baseline, and a deleted proof simply triggers a fresh deploy rather than skipping one.
+For a Worker or Hetzner application, the baseline is the most recent GitHub deployment record in the deployable's environment whose `success` status passes [src/adapters/github-release-proof.ts](../src/adapters/github-release-proof.ts): its `log_url` must identify a `pull_request` run of the ruleset-required `.github/workflows/deploy.yml` at the same `head_sha` with a successful `Release <deployable>` job across its attempts. A project-authored workflow cannot forge that baseline, and a deleted proof simply triggers a fresh deploy rather than skipping one.
 
 Because the pipeline keeps no separate release database, a failed, cancelled, or missed run self-heals on the next run. Independently of deployment records, both `deploy-verify` and `deploy-release` check that `event.headSha` is still the live default-branch tip (`refuseStale`) before requesting credentials, so an older run never overwrites a newer commit even if deployment records were deleted.
 
@@ -119,6 +119,20 @@ Each `Build` job runs the deployable's `build` script through the detected execu
 
 - **Worker**: Wrangler dry-run bundle (`--dry-run --outdir`, with no Cloudflare credentials), declared `[assets]` directory, and each declared D1 `migrations_dir`. Every declared path must resolve inside the deployable directory after build, and asset/migration trees must contain only regular files and directories (copies use `dereference: false` so any link created during copy is preserved and refused by Release).
 - **npm package**: the single `.tgz` tarball written by `pnpm pack`.
+
+- **Hetzner**: one Linux AMD64 Docker image archive per declared service. Docker builds the archives in the credential-free build job. The release runs the pinned registry client in scratch space, publishes the archive to GHCR, retrieves it by digest and transfers it over Tailscale SSH for import on the VPS.
+
+### Releasing a Hetzner application
+
+The release verifies the repository ID and hostname against the platform-owned VPS assignment. It records app placement, hostnames and buckets before creating resources. The VPS stack owns the VM and firewall. The app stack owns DNS, Origin CA certificates, generated secrets and R2 resources. The platform refuses an untracked server with the assignment's name and checks that a tracked server still matches the assignment and has deletion and rebuild protection.
+
+The VPS joins the tailnet with a single-use `tag:server` key. The runner verifies the SSH host key through Tailscale and the bootstrap identity through encrypted stack state before sending images or runtime secrets. The app environment receives only its declared values and applicable bucket credentials. App containers share their own Compose network and publish HTTP on loopback for Caddy and health checks. The host blocks direct access from app networks to the host, VM metadata and the tailnet. Shared assignments share a kernel, proxy and capacity.
+
+Caddy serves one fragment per app. Proxied hostnames require normal Cloudflare edge certificate coverage, Full (strict) and Origin CA issuance permission. Hostnames deeper than the standard edge certificate covers use DNS-only and Caddy ACME. Check the release summary for the selected mode. Changing zone-wide TLS settings is an operator action.
+
+The host serializes Compose and Caddy changes. It waits for each service's local health endpoint in dependency order, validates and reloads Caddy, then verifies each public endpoint against the intended revision. A failed release restores the last healthy service configuration and reports failure. Images, volumes, buckets and ownership claims persist. Keep database and service schema changes compatible with the previous image during updates.
+
+For external app secrets, set `NEXTNODE_APP_INFISICAL_PROJECT_ID` and `NEXTNODE_APP_INFISICAL_IDENTITY_ID` to the repository vault and its read-only identity. Configure that identity for audience `nextnode-app-deploy`, the repository's immutable identity, and the same trusted workflow and standing-PR restrictions as platform admission. Use separate credentials and permissions for the application's own resources.
 
 ### Releasing a Worker
 
