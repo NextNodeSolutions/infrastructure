@@ -132,7 +132,9 @@ def wait_for_health(url_for, label, seconds, revision=None):
         try:
             url = url_for()
             address = f'{url}{"&" if "?" in url else "?"}nextnode_check={uuid4().hex}'
-            request = urllib.request.Request(address, headers={'Cache-Control': 'no-cache'})
+            request = urllib.request.Request(address, headers={
+                'Cache-Control': 'no-cache', 'User-Agent': 'NextNode-Health/1.0',
+            })
             with HTTP.open(request, timeout=5) as response:
                 if revision is None or response.headers.get('X-NextNode-Revision') == revision:
                     return response.status
