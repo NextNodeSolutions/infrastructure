@@ -112,7 +112,7 @@ function appResources(
 		| 'retained'
 		| 'existingRoutes'
 	>,
-): Promise<AppResources> {
+): ReturnType<typeof provisionApp> {
 	const { services } = subject.declaration
 	return inGroup('Provision DNS, TLS and application resources', () =>
 		provisionApp({
@@ -177,6 +177,7 @@ async function prepareHetzner(
 		facts,
 		routes: claims.routes,
 		services: runtimeServices(declaration, app, external, images),
+		finishStorage: app.finishStorage,
 	}
 }
 
@@ -185,6 +186,9 @@ type Prepared = Awaited<ReturnType<typeof openDestination>> & {
 	readonly facts: readonly Fact[]
 	readonly routes: AppProvision['routes']
 	readonly services: readonly RuntimeService[]
+	readonly finishStorage: Awaited<
+		ReturnType<typeof provisionApp>
+	>['finishStorage']
 }
 
 export async function releaseHetzner(
@@ -203,6 +207,11 @@ export async function releaseHetzner(
 				services,
 			}),
 	)
+	if (prepared.finishStorage)
+		await inGroup(
+			'Revoke superseded R2 credentials',
+			prepared.finishStorage,
+		)
 	return describeRelease(subject, context.event.headSha, prepared, deployed)
 }
 

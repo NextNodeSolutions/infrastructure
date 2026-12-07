@@ -3,8 +3,12 @@ import { APP_PROVIDERS } from '../domain/hetzner-platform.ts'
 
 import { accountOf } from './cloudflare-api.ts'
 import { attachPublicBucket } from './cloudflare-hetzner.ts'
-import { maskSecret } from './github.ts'
-import { objectStorage } from './pulumi-hetzner-storage.ts'
+import { maskSecret, writeLog } from './github.ts'
+import {
+	bucketAccessOf,
+	objectStorage,
+	preserveStorageUntilHealthy,
+} from './pulumi-hetzner-storage.ts'
 import { KEPT, importsOf, managedIn, openStack } from './pulumi.ts'
 
 import type * as Cloudflare from '@pulumi/cloudflare'
@@ -46,6 +50,10 @@ export type AppResources = {
 	readonly certificates: Readonly<Record<string, CertificateMaterial>>
 	readonly generatedSecrets: Readonly<Record<string, string>>
 	readonly objectStorage: Readonly<Record<string, string>>
+}
+
+type ProvisionedApp = AppResources & {
+	readonly finishStorage: (() => Promise<void>) | undefined
 }
 
 const decode = decoder(message => new Error(`Pulumi Hetzner app: ${message}`))
@@ -116,7 +124,9 @@ function provisionRoutes(
 	)
 }
 
-export async function provisionApp(plan: AppProvision): Promise<AppResources> {
+export async function provisionApp(
+	plan: AppProvision,
+): Promise<ProvisionedApp> {
 	const [stack, cloudflare, random, tls, pulumi] = await Promise.all([
 		openStack(plan, APP_PROVIDERS),
 		import('@pulumi/cloudflare'),
@@ -134,33 +144,58 @@ export async function provisionApp(plan: AppProvision): Promise<AppResources> {
 		managed,
 		plan.credentials.cloudflareAccount,
 	)
+	const access = bucketAccessOf(plan)
+	const exclude = preserveStorageUntilHealthy(managed, plan.buckets, access)
+	if (exclude.length)
+		writeLog(
+			'Superseded R2 credentials will stay active until application health is confirmed',
+		)
+	const program = appProgram(sdk, plan, access)
 	const { outputs } = await stack.up({
-		program: async () => {
-			const certificates = provisionRoutes(sdk, plan)
-			const secrets = Object.fromEntries(
-				plan.generatedSecrets.map(name => [
-					name,
-					new random.RandomPassword(
-						`generated-${name}`,
-						{ length: PASSWORD_LENGTH, special: false },
-						KEPT,
-					).result,
-				]),
-			)
-			return Promise.resolve({
-				certificates: pulumi.secret(certificates),
-				secrets: pulumi.secret(secrets),
-				objectStorage: pulumi.secret(
-					objectStorage(sdk, { ...plan, bucketImports }),
-				),
-			})
-		},
+		program: () => program(bucketImports),
+		exclude,
 	})
 	const account = accountOf(plan.credentials)
 	await Promise.all(
 		plan.publicBuckets.map(bucket => attachPublicBucket(account, bucket)),
 	)
-	return decodeResources(outputs)
+	return {
+		...decodeResources(outputs),
+		finishStorage: exclude.length
+			? async () => {
+					await stack.up({ program: () => program({}) })
+				}
+			: undefined,
+	}
+}
+
+function appProgram(
+	sdk: Sdk,
+	plan: AppProvision,
+	access: ReturnType<typeof bucketAccessOf>,
+): (
+	bucketImports: Readonly<Record<string, string>>,
+) => Promise<Record<string, unknown>> {
+	return async bucketImports => {
+		const { pulumi, random } = sdk
+		const secrets = Object.fromEntries(
+			plan.generatedSecrets.map(name => [
+				name,
+				new random.RandomPassword(
+					`generated-${name}`,
+					{ length: PASSWORD_LENGTH, special: false },
+					KEPT,
+				).result,
+			]),
+		)
+		return Promise.resolve({
+			certificates: pulumi.secret(provisionRoutes(sdk, plan)),
+			secrets: pulumi.secret(secrets),
+			objectStorage: pulumi.secret(
+				objectStorage(sdk, { ...plan, bucketImports, access }),
+			),
+		})
+	}
 }
 
 function missingDnsRecords(

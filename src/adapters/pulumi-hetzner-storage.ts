@@ -16,9 +16,47 @@ type StorageSdk = {
 type StoragePlan = {
 	readonly credentials: PlatformCredentials
 	readonly buckets: readonly NamedResource[]
-	readonly bucketAccess: boolean
-	readonly stack: string
 	readonly bucketImports: Readonly<Record<string, string>>
+	readonly access: BucketAccess | undefined
+}
+
+type BucketAccess = {
+	readonly logicalName: string
+	readonly resources: string
+}
+
+const TOKEN_TYPE = 'cloudflare:index/apiToken:ApiToken'
+const BUCKET_TYPE = 'cloudflare:index/r2Bucket:R2Bucket'
+
+export function bucketAccessOf(
+	plan: Pick<StoragePlan, 'credentials' | 'buckets'> & {
+		readonly bucketAccess: boolean
+	},
+): BucketAccess | undefined {
+	if (!plan.bucketAccess) return undefined
+	const names = plan.buckets.map(bucket => bucket.name).toSorted()
+	const resources = bucketScope(plan.credentials.cloudflareAccount, names)
+	const fingerprint = createHash('sha256').update(resources).digest('hex')
+	return { logicalName: `r2-access-${fingerprint}`, resources }
+}
+
+export function preserveStorageUntilHealthy(
+	managed: readonly string[],
+	buckets: readonly NamedResource[],
+	access: BucketAccess | undefined,
+): string[] {
+	const tokens = managed.filter(
+		urn =>
+			urn.includes(`::${TOKEN_TYPE}::`) &&
+			!urn.endsWith(`::${access?.logicalName}`),
+	)
+	if (!tokens.length) return []
+	const desiredBuckets = new Set(buckets.map(bucket => bucket.binding))
+	const retainedBuckets = managed.filter(urn => {
+		const [, , type, name] = urn.split('::')
+		return type === BUCKET_TYPE && name && !desiredBuckets.has(name)
+	})
+	return [...tokens, ...retainedBuckets]
 }
 
 function bucketScope(account: string, names: readonly string[]): string {
@@ -37,23 +75,16 @@ export function objectStorage(
 	plan: StoragePlan,
 ): Record<string, unknown> {
 	const accountId = plan.credentials.cloudflareAccount
-	const buckets = new Map(
-		plan.buckets.map(bucket => [
-			bucket.name,
+	const buckets = plan.buckets.map(
+		bucket =>
 			new cloudflare.R2Bucket(
 				bucket.binding,
 				{ accountId, name: bucket.name },
 				optionsOf(plan.bucketImports[bucket.binding]),
 			),
-		]),
 	)
-	if (!plan.bucketAccess) return {}
-	const resources = bucketScope(accountId, [...buckets.keys()].toSorted())
-	const token = mintBucketToken(cloudflare, {
-		resources,
-		name: `${plan.stack}-r2`,
-		dependencies: [...buckets.values()],
-	})
+	if (!plan.access) return {}
+	const token = mintBucketToken(cloudflare, plan.access, buckets)
 	return {
 		R2_ENDPOINT: `https://${accountId}.r2.cloudflarestorage.com`,
 		R2_ACCESS_KEY_ID: token.id,
@@ -73,17 +104,13 @@ export function objectStorage(
 
 function mintBucketToken(
 	cloudflare: typeof Cloudflare,
-	options: {
-		readonly resources: string
-		readonly name: string
-		readonly dependencies: Pulumi.Resource[]
-	},
+	{ logicalName, resources }: BucketAccess,
+	dependencies: Pulumi.Resource[],
 ): Cloudflare.ApiToken {
-	const { name, resources, dependencies } = options
 	return new cloudflare.ApiToken(
-		'r2-access',
+		logicalName,
 		{
-			name,
+			name: `nextnode-${logicalName}`,
 			policies: [
 				{
 					effect: 'allow',
