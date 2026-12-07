@@ -223,8 +223,7 @@ export function servicesOf(
 	decoding: Decoding,
 ): readonly HetznerService[] {
 	const { decode, refuse } = decoding
-	const { postgres: _postgres, ...serviceFields } = hetzner
-	const entries = decode.optionalRecord(serviceFields, 'services')
+	const entries = decode.optionalRecord(hetzner, 'services')
 	const services = entries
 		? Object.entries(entries).map(([name, config]) =>
 				serviceOf(
@@ -234,8 +233,8 @@ export function servicesOf(
 					decoding,
 				),
 			)
-		: [serviceOf('app', serviceFields, defaults, decoding)]
-	if (entries) decode.onlyKeys(serviceFields, ['services'], 'hetzner')
+		: [serviceOf('app', hetzner, defaults, decoding)]
+	if (entries) decode.onlyKeys(hetzner, ['services'], 'hetzner')
 	const known = new Set(services.map(service => service.name))
 	services.forEach(service => {
 		unique(

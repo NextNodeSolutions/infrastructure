@@ -15,6 +15,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
@@ -27,6 +28,7 @@ IMAGE = re.compile(r'nextnode/app-[0-9]+-[a-z0-9-]+-[a-z0-9-]+:sha-[a-f0-9]{64}\
 REGISTRY_IMAGE = re.compile(r'ghcr\.io/[a-z0-9_./-]+:i-was-a-digest\Z')
 POSTGRES_IMAGE = 'postgres:18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382'
 POSTGRES_VOLUME = '/var/lib/postgresql'
+HOST_TRUST_BUNDLE = '/etc/ssl/certs/ca-certificates.crt'
 WALG_URL = 'https://github.com/wal-g/wal-g/releases/download/v3.0.10/wal-g-pg-22.04-amd64'
 WALG_DIGEST = 'ef16ca5fc079feab65c79cfdb75d80ce0d84622a3ab25b1fd2c8a3b9f1e0d9e5'
 POSTGRES_INIT = '''#!/bin/sh
@@ -207,20 +209,23 @@ def route_lines(path, revision, route, upstream):
     return lines
 
 
+def sha256_of(path):
+    with path.open('rb') as content:
+        return hashlib.file_digest(content, 'sha256').hexdigest()
+
+
 def wal_g_binary():
     binary = ROOT / f'wal-g-{WALG_DIGEST}'
     if binary.exists():
-        with binary.open('rb') as program:
-            if hashlib.file_digest(program, 'sha256').hexdigest() != WALG_DIGEST:
-                raise RuntimeError('installed WAL-G checksum differs from the release program')
+        if sha256_of(binary) != WALG_DIGEST:
+            raise RuntimeError('installed WAL-G checksum differs from the release program')
         return binary
     with tempfile.TemporaryDirectory(dir=ROOT) as directory:
         download = Path(directory) / 'wal-g'
         with urllib.request.urlopen(WALG_URL, timeout=30) as response, download.open('wb') as output:
             shutil.copyfileobj(response, output)
-        with download.open('rb') as program:
-            if hashlib.file_digest(program, 'sha256').hexdigest() != WALG_DIGEST:
-                raise RuntimeError('downloaded WAL-G checksum differs from the release program')
+        if sha256_of(download) != WALG_DIGEST:
+            raise RuntimeError('downloaded WAL-G checksum differs from the release program')
         download.chmod(0o755)
         os.replace(download, binary)
     return binary
@@ -235,6 +240,10 @@ def postgres_service(path, database):
         'restart': 'unless-stopped',
         'security_opt': ['no-new-privileges:true'],
         'environment': environment_of(database['environment']),
+        'healthcheck': {
+            'test': ['CMD', 'pg_isready', '--host', '127.0.0.1', '--username', 'postgres', '--dbname', 'nextnode'],
+            'interval': '2s', 'timeout': '5s', 'retries': 45,
+        },
         'volumes': [
             f'postgres:{POSTGRES_VOLUME}',
             f'{setup}:/docker-entrypoint-initdb.d/nextnode.sh:ro',
@@ -242,7 +251,10 @@ def postgres_service(path, database):
     }
     if database['backups']:
         binary = wal_g_binary()
-        service['volumes'].append(f'{binary}:/usr/local/bin/wal-g:ro')
+        service['volumes'].extend([
+            f'{binary}:/usr/local/bin/wal-g:ro',
+            f'{HOST_TRUST_BUNDLE}:{HOST_TRUST_BUNDLE}:ro',
+        ])
         service['command'] = [
             'postgres', '-c', 'archive_mode=on', '-c', 'archive_timeout=60',
             '-c', 'archive_command=wal-g wal-push %p',
@@ -251,25 +263,26 @@ def postgres_service(path, database):
 
 
 def start_postgres(path):
-    compose(path, 'up', '--detach', '--no-deps', 'postgres')
-    deadline = time.monotonic() + 90
-    while True:
-        result = subprocess.run(
-            ['/usr/bin/docker', 'compose', '--env-file', '/dev/null',
-             '--file', str(path / 'compose.json'), 'exec', '-T', 'postgres',
-             'pg_isready', '--host', '127.0.0.1', '--username', 'postgres', '--dbname', 'nextnode'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False, timeout=10,
-        )
-        if result.returncode == 0:
-            return
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f'PostgreSQL for {path.name} did not become ready: {result.stderr.decode().strip()}')
-        time.sleep(2)
+    compose(path, 'up', '--wait', '--wait-timeout', '90', '--no-deps', 'postgres')
+
+
+def active_backup_config(path):
+    active = record(path / 'active.json')
+    database = active.get('postgres') if active else None
+    if database and database['backups']:
+        return database
+    return None
+
+
+@contextmanager
+def release_lock():
+    with (ROOT / 'release.lock').open('a', encoding='utf-8') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def backup_postgres(path):
-    previous = record(path / 'active.json')
-    if not previous or not (previous.get('postgres') or {}).get('backups'):
+    if not active_backup_config(path):
         return
     if (path / 'pending.json').exists():
         raise RuntimeError(f'{path.name} has an unfinished release')
@@ -290,8 +303,7 @@ def backup_applications():
         if not PROJECT.fullmatch(path.name):
             continue
         try:
-            with (ROOT / 'release.lock').open('a', encoding='utf-8') as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with release_lock():
                 backup_postgres(path)
         except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as error:
             failures.append(f'{path.name}: {error}')
@@ -302,9 +314,8 @@ def backup_applications():
 def restore_backup(project):
     if not PROJECT.fullmatch(project):
         raise RuntimeError('invalid application for PostgreSQL restore')
-    source = record(ROOT / 'apps' / project / 'active.json')
-    database = source.get('postgres') if source else None
-    if not database or not database['backups']:
+    database = active_backup_config(ROOT / 'apps' / project)
+    if not database:
         raise RuntimeError(f'{project} has no active PostgreSQL backup configuration')
     path = ROOT / f'restore-{uuid4().hex}'
     path.mkdir()
@@ -415,8 +426,7 @@ def main():
             backup_applications()
             return
         case ['restore-backup', project]:
-            with (ROOT / 'release.lock').open('a', encoding='utf-8') as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with release_lock():
                 restore_backup(project)
             return
         case []:
@@ -425,13 +435,11 @@ def main():
             raise RuntimeError('unknown operator command')
     proof = hashlib.sha256(Path('/etc/nextnode-challenge').read_bytes()).hexdigest()
     print(proof, flush=True)
-    with (ROOT / 'release.lock').open('a', encoding='utf-8') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with release_lock():
         request = json.loads(sys.stdin.buffer.readline())
         match request['action']:
             case 'ready':
-                with Path(__file__).open('rb') as program:
-                    result = {'ready': True, 'programDigest': hashlib.file_digest(program, 'sha256').hexdigest()}
+                result = {'ready': True, 'programDigest': sha256_of(Path(__file__))}
             case 'image':
                 load_image(request)
                 result = {'loaded': request['localReference']}

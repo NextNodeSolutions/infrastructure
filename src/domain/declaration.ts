@@ -49,10 +49,7 @@ export type HetznerService = {
 	readonly needsPostgres: boolean
 }
 
-export const POSTGRES_VERSION = 18
-
 export type HetznerPostgres = {
-	readonly version: typeof POSTGRES_VERSION
 	readonly backups: boolean
 }
 

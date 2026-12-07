@@ -1,4 +1,3 @@
-import { POSTGRES_VERSION } from './declaration.ts'
 import {
 	ENVIRONMENT_NAME,
 	serviceHealth,
@@ -23,6 +22,7 @@ import type { Fields } from './decode.ts'
 import type { Decoding } from './nextnode-worker.ts'
 
 export const HETZNER_KEY = 'hetzner'
+const POSTGRES_VERSION = 18
 const HETZNER_KEYS = [
 	HETZNER_KEY,
 	'deploy',
@@ -110,10 +110,9 @@ function checkEnvironment(
 }
 
 function postgresOf(
-	hetzner: Fields,
+	postgres: Fields | undefined,
 	{ decode, refuse }: Decoding,
 ): HetznerPostgres | undefined {
-	const postgres = decode.optionalRecord(hetzner, 'postgres')
 	if (!postgres) return undefined
 	decode.onlyKeys(postgres, ['version', 'backups'], 'hetzner.postgres')
 	const version = 'version' in postgres ? postgres.version : POSTGRES_VERSION
@@ -122,7 +121,7 @@ function postgresOf(
 	const backups = 'backups' in postgres ? postgres.backups : true
 	if (typeof backups !== 'boolean')
 		throw refuse('hetzner.postgres.backups must be a boolean')
-	return { version, backups }
+	return { backups }
 }
 
 function placementOf(
@@ -170,9 +169,13 @@ export function decodeHetzner(
 		'r2_buckets bindings',
 		decoding,
 	)
-	const postgres = postgresOf(hetzner, decoding)
+	const { postgres: _postgres, ...serviceFields } = hetzner
+	const postgres = postgresOf(
+		decode.optionalRecord(hetzner, 'postgres'),
+		decoding,
+	)
 	const services = servicesOf(
-		hetzner,
+		serviceFields,
 		{
 			hostname,
 			health,
