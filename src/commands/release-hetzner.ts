@@ -10,6 +10,7 @@ import { provisionApp } from '../adapters/pulumi-hetzner-app.ts'
 import { appSecrets, hetznerCredentials } from '../adapters/vault.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { VPS_PROGRAM } from '../domain/hetzner-platform.ts'
+import { causeOf } from '../domain/refusal.ts'
 
 import { assignedTarget, refuseUnexpectedImages } from './hetzner-job.ts'
 import { claimHetznerResources } from './release-hetzner-claims.ts'
@@ -18,6 +19,7 @@ import { prepareImages } from './release-hetzner-images.ts'
 import type {
 	AppProvision,
 	AppResources,
+	ProvisionedApp,
 } from '../adapters/pulumi-hetzner-app.ts'
 import type { RawAppVault } from '../adapters/vault.ts'
 import type { Fact, Released } from '../domain/deploy-summary.ts'
@@ -112,7 +114,7 @@ function appResources(
 		| 'retained'
 		| 'existingRoutes'
 	>,
-): ReturnType<typeof provisionApp> {
+): Promise<ProvisionedApp> {
 	const { services } = subject.declaration
 	return inGroup('Provision DNS, TLS and application resources', () =>
 		provisionApp({
@@ -186,9 +188,7 @@ type Prepared = Awaited<ReturnType<typeof openDestination>> & {
 	readonly facts: readonly Fact[]
 	readonly routes: AppProvision['routes']
 	readonly services: readonly RuntimeService[]
-	readonly finishStorage: Awaited<
-		ReturnType<typeof provisionApp>
-	>['finishStorage']
+	readonly finishStorage: ProvisionedApp['finishStorage']
 }
 
 export async function releaseHetzner(
@@ -211,7 +211,12 @@ export async function releaseHetzner(
 		await inGroup(
 			'Revoke superseded R2 credentials',
 			prepared.finishStorage,
-		)
+		).catch((error: unknown) => {
+			throw new Error(
+				`Commit ${short(context.event.headSha)} is serving at https://${subject.declaration.hostname}. Superseded R2 credentials could not be revoked. Retry Release to complete revocation. ${causeOf(error)}`,
+				{ cause: error },
+			)
+		})
 	return describeRelease(subject, context.event.headSha, prepared, deployed)
 }
 

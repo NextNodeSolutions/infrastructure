@@ -52,7 +52,7 @@ export type AppResources = {
 	readonly objectStorage: Readonly<Record<string, string>>
 }
 
-type ProvisionedApp = AppResources & {
+export type ProvisionedApp = AppResources & {
 	readonly finishStorage: (() => Promise<void>) | undefined
 }
 
