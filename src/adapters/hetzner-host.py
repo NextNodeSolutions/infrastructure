@@ -28,6 +28,9 @@ IMAGE = re.compile(r'nextnode/app-[0-9]+-[a-z0-9-]+-[a-z0-9-]+:sha-[a-f0-9]{64}\
 REGISTRY_IMAGE = re.compile(r'ghcr\.io/[a-z0-9_./-]+:i-was-a-digest\Z')
 POSTGRES_IMAGE = 'postgres:18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382'
 POSTGRES_VOLUME = '/var/lib/postgresql'
+POSTGRES_START_SECONDS = 90
+POSTGRES_RESTORE_SECONDS = 900
+POSTGRES_HEALTH_INTERVAL = 2
 HOST_TRUST_BUNDLE = '/etc/ssl/certs/ca-certificates.crt'
 WALG_URL = 'https://github.com/wal-g/wal-g/releases/download/v3.0.10/wal-g-pg-22.04-amd64'
 WALG_DIGEST = 'ef16ca5fc079feab65c79cfdb75d80ce0d84622a3ab25b1fd2c8a3b9f1e0d9e5'
@@ -245,6 +248,15 @@ def wal_g_binary():
     return binary
 
 
+def postgres_health(command, seconds):
+    return {
+        'test': command,
+        'interval': f'{POSTGRES_HEALTH_INTERVAL}s',
+        'timeout': '5s',
+        'retries': seconds // POSTGRES_HEALTH_INTERVAL,
+    }
+
+
 def postgres_service(path, database):
     setup = path / 'postgres-init.sh'
     write(setup, POSTGRES_INIT)
@@ -253,11 +265,12 @@ def postgres_service(path, database):
         'image': POSTGRES_IMAGE,
         'restart': 'unless-stopped',
         'security_opt': ['no-new-privileges:true'],
+        'labels': {'nextnode.postgres-init': sha256_of(setup)},
         'environment': environment_of(database['environment']),
-        'healthcheck': {
-            'test': ['CMD', 'pg_isready', '--host', '127.0.0.1', '--username', 'postgres', '--dbname', 'nextnode'],
-            'interval': '2s', 'timeout': '5s', 'retries': 45,
-        },
+        'healthcheck': postgres_health(
+            ['CMD', 'pg_isready', '--host', '127.0.0.1', '--username', 'postgres', '--dbname', 'nextnode'],
+            POSTGRES_START_SECONDS,
+        ),
         'volumes': [
             f'postgres:{POSTGRES_VOLUME}',
             f'{setup}:/docker-entrypoint-initdb.d/nextnode.sh:ro',
@@ -268,6 +281,7 @@ def postgres_service(path, database):
         wrapper = path / 'wal-g'
         write(wrapper, WALG_WRAPPER)
         wrapper.chmod(0o755)
+        service['labels']['nextnode.wal-g-wrapper'] = sha256_of(wrapper)
         service['environment']['WALG_PREVENT_WAL_OVERWRITE'] = 'true'
         service['volumes'].extend([
             f'{binary}:/usr/local/bin/wal-g-bin:ro',
@@ -281,8 +295,9 @@ def postgres_service(path, database):
     return service
 
 
-def start_postgres(path):
-    compose(path, 'up', '--wait', '--wait-timeout', '90', '--no-deps', 'postgres')
+def start_postgres(path, seconds=POSTGRES_START_SECONDS):
+    compose(path, 'up', '--wait', '--wait-timeout', str(seconds), '--no-deps', 'postgres',
+            timeout=seconds + 120)
 
 
 def active_backup_config(path):
@@ -356,6 +371,10 @@ def restore_backup(project, cluster=None):
     service['environment']['NEXTNODE_BACKUP_CLUSTER'] = cluster
     service['command'] = ['postgres', '-c', 'archive_mode=off']
     service['restart'] = 'no'
+    service['healthcheck'] = postgres_health(
+        ['CMD-SHELL', 'psql -XAt -U postgres -d nextnode -c "SELECT pg_is_in_recovery()" | grep -Fxq f'],
+        POSTGRES_RESTORE_SECONDS,
+    )
     write(path / 'compose.json', json.dumps({
         'name': path.name, 'services': {'postgres': service}, 'volumes': {'postgres': {}},
     }))
@@ -366,15 +385,10 @@ def restore_backup(project, cluster=None):
         printf "\\nrestore_command = 'wal-g wal-fetch %%f %%p'\\n" >> "$PGDATA/postgresql.auto.conf"
         touch "$PGDATA/recovery.signal"
     ''', timeout=900)
-    start_postgres(path)
-    for attempt in range(60):
-        recovery = compose(path, 'exec', '-T', '--user', 'postgres', 'postgres',
-                           'psql', '-XAt', '--dbname=nextnode', '--command=SELECT pg_is_in_recovery()')
-        if recovery == 'f':
-            print(f'{path.name}: WAL replay finished on its private Compose network')
-            return
-        time.sleep(2)
-    raise RuntimeError(f'{path.name}: WAL replay did not finish')
+    start_postgres(path, POSTGRES_RESTORE_SECONDS)
+    replay_lsn = compose(path, 'exec', '-T', '--user', 'postgres', 'postgres',
+                         'psql', '-XAt', '--dbname=nextnode', '--command=SELECT pg_last_wal_replay_lsn()')
+    print(f'{path.name}: WAL replay finished at {replay_lsn} on its private Compose network')
 
 
 def apply(path, request, first=False):
