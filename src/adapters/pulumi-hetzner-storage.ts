@@ -2,11 +2,10 @@ import { createHash } from 'node:crypto'
 
 import { R2_OBJECT_PERMISSIONS } from '../domain/hetzner-platform.ts'
 
-import { KEPT, optionsOf } from './pulumi.ts'
+import { optionsOf } from './pulumi.ts'
 
 import type * as Cloudflare from '@pulumi/cloudflare'
 import type * as Pulumi from '@pulumi/pulumi'
-import type { PublicBucket } from '../domain/hetzner-release.ts'
 import type { PlatformCredentials } from '../domain/platform.ts'
 import type { NamedResource } from '../domain/resources.ts'
 
@@ -17,7 +16,6 @@ type StorageSdk = {
 type StoragePlan = {
 	readonly credentials: PlatformCredentials
 	readonly buckets: readonly NamedResource[]
-	readonly publicBuckets: readonly PublicBucket[]
 	readonly bucketAccess: boolean
 	readonly stack: string
 	readonly bucketImports: Readonly<Record<string, string>>
@@ -32,31 +30,6 @@ function bucketScope(account: string, names: readonly string[]): string {
 			]),
 		),
 	)
-}
-
-function makePublicBuckets(
-	cloudflare: typeof Cloudflare,
-	plan: StoragePlan,
-	buckets: ReadonlyMap<string, Cloudflare.R2Bucket>,
-): readonly Cloudflare.R2CustomDomain[] {
-	return plan.publicBuckets.map(bucket => {
-		const resource = buckets.get(bucket.name)
-		if (!resource)
-			throw new Error(
-				`Public bucket ${bucket.name} is absent from the resource plan`,
-			)
-		return new cloudflare.R2CustomDomain(
-			bucket.hostname,
-			{
-				accountId: plan.credentials.cloudflareAccount,
-				bucketName: resource.name,
-				domain: bucket.hostname,
-				zoneId: bucket.zone.id,
-				enabled: true,
-			},
-			KEPT,
-		)
-	})
 }
 
 export function objectStorage(
@@ -74,13 +47,12 @@ export function objectStorage(
 			),
 		]),
 	)
-	const domains = makePublicBuckets(cloudflare, plan, buckets)
 	if (!plan.bucketAccess) return {}
 	const resources = bucketScope(accountId, [...buckets.keys()].toSorted())
 	const token = mintBucketToken(cloudflare, {
 		resources,
 		name: `${plan.stack}-r2`,
-		dependencies: [...buckets.values(), ...domains],
+		dependencies: [...buckets.values()],
 	})
 	return {
 		R2_ENDPOINT: `https://${accountId}.r2.cloudflarestorage.com`,
@@ -121,7 +93,6 @@ function mintBucketToken(
 			],
 		},
 		{
-			...KEPT,
 			dependsOn: dependencies,
 			additionalSecretOutputs: ['value'],
 		},

@@ -1,6 +1,6 @@
 import {
+	existingPublicBucket,
 	existingRoute,
-	refuseExistingPublicBucket,
 } from '../adapters/cloudflare-hetzner.ts'
 import { hasBucket } from '../adapters/cloudflare-stores.ts'
 import { listZones, stateBackend } from '../adapters/cloudflare.ts'
@@ -90,9 +90,10 @@ export async function claimHetznerResources(
 		claimedRoutes(account, backend, network.routes, owner),
 		claimedBuckets(account, backend, subject),
 		Promise.all(
-			network.publicBuckets.map(bucket =>
-				refuseExistingPublicBucket(account, bucket),
-			),
+			network.publicBuckets.map(async bucket => {
+				if (await existingPublicBucket(account, bucket))
+					await requireHostnameClaim(backend, bucket.hostname)
+			}),
 		),
 	])
 	await reserveOwnership(backend, placement, file)
@@ -111,14 +112,21 @@ async function claimedRoutes(
 			const { hostname } = route
 			const id = await existingRoute(account, route, owner)
 			if (!id) return []
-			if (!(await isClaimed(backend, hostnameClaimKey(hostname))))
-				throw new Error(
-					`${hostname} has a DNS record outside the platform's ownership claims`,
-				)
+			await requireHostnameClaim(backend, hostname)
 			return [[hostname, id] as const]
 		}),
 	)
 	return new Map(records.flat())
+}
+
+async function requireHostnameClaim(
+	backend: StateBackend,
+	hostname: string,
+): Promise<void> {
+	if (!(await isClaimed(backend, hostnameClaimKey(hostname))))
+		throw new Error(
+			`${hostname} has a DNS record outside the platform's ownership claims`,
+		)
 }
 
 async function claimedBuckets(

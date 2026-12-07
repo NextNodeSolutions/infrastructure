@@ -63,7 +63,8 @@ systemctl daemon-reload
 systemctl enable --now docker nextnode-firewall tailscaled
 /usr/local/bin/tailscale up --hostname=${hostname} --ssh --accept-dns=false --auth-key=file:/root/nextnode-join
 rm /root/nextnode-join
-/usr/bin/docker run --detach --restart unless-stopped --name nextnode-caddy --publish 0.0.0.0:80:80 --publish 0.0.0.0:443:443 --mount type=bind,src=${BASE}/caddy/config,dst=/etc/caddy,readonly --mount type=bind,src=${BASE}/caddy/run,dst=/run/nextnode --volume nextnode-caddy-data:/data '${CADDY_IMAGE}'
+/usr/bin/docker network create nextnode-proxy
+/usr/bin/docker run --detach --restart unless-stopped --name nextnode-caddy --network nextnode-proxy --publish 0.0.0.0:80:80 --publish 0.0.0.0:443:443 --mount type=bind,src=${BASE}/caddy/config,dst=/etc/caddy,readonly --mount type=bind,src=${BASE}/caddy/run,dst=/run/nextnode --volume nextnode-caddy-data:/data '${CADDY_IMAGE}'
 touch ${BASE}/ready
 `
 }
@@ -107,7 +108,11 @@ export function cloudInit(
 	]
 	return `#cloud-config\n${JSON.stringify({
 		package_update: true,
-		packages: ['docker.io', 'docker-compose-v2', 'curl'],
+		packages: [
+			['docker.io', '29.1.3-0ubuntu3~24.04.2'],
+			['docker-compose-v2', '2.40.3+ds1-0ubuntu1~24.04.1'],
+			'curl',
+		],
 		ssh_pwauth: false,
 		disable_root: true,
 		users: [{ name: 'deploy', shell: '/bin/bash', lock_passwd: true }],

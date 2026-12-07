@@ -4,7 +4,7 @@ export const TAILSCALE_ARCHIVE_SHA256 =
 	'b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1'
 export const CADDY_IMAGE =
 	'caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0'
-export const VPS_IMAGE = 'ubuntu-24.04'
+export const VPS_IMAGE = '161547269' // Ubuntu 24.04 x86
 export const VPS_PROGRAM = 'src/adapters/hetzner-host.py'
 export const VPS_SSH_COMMAND = 'sudo -n /usr/local/sbin/nextnode-release'
 

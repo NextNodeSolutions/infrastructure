@@ -15,7 +15,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 ROOT = Path('/var/lib/nextnode')
@@ -55,8 +55,11 @@ def compose(path, *command):
 def verify_image_archive(archive, digest, source):
     with tarfile.open(fileobj=archive) as image:
         members = image.getmembers()
-        if len({member.name for member in members}) != len(members):
-            raise RuntimeError('image archive contains duplicate paths')
+        paths = {PurePosixPath(member.name) for member in members}
+        if len(paths) != len(members) or any(path.is_absolute() or '..' in path.parts for path in paths):
+            raise RuntimeError('image archive contains invalid or duplicate paths')
+        if any(not (member.isfile() or member.isdir()) for member in members):
+            raise RuntimeError('image archive contains an entry other than a file or directory')
         manifest = image.extractfile('manifest.json')
         if manifest is None:
             raise RuntimeError('image archive is missing its manifest')
@@ -119,11 +122,16 @@ HTTP = urllib.request.build_opener(NoRedirect())
 
 
 def check_health(url, seconds, revision=None):
+    return wait_for_health(lambda: url, url, seconds, revision)
+
+
+def wait_for_health(url_for, label, seconds, revision=None):
     deadline = time.monotonic() + seconds
     last = 'no response'
     while True:
-        address = f'{url}{"&" if "?" in url else "?"}nextnode_check={uuid4().hex}'
         try:
+            url = url_for()
+            address = f'{url}{"&" if "?" in url else "?"}nextnode_check={uuid4().hex}'
             request = urllib.request.Request(address, headers={'Cache-Control': 'no-cache'})
             with HTTP.open(request, timeout=5) as response:
                 if revision is None or response.headers.get('X-NextNode-Revision') == revision:
@@ -131,10 +139,10 @@ def check_health(url, seconds, revision=None):
                 last = 'unexpected serving revision'
         except urllib.error.HTTPError as error:
             last = f'HTTP {error.code}'
-        except (urllib.error.URLError, TimeoutError) as error:
+        except (urllib.error.URLError, TimeoutError, ServiceStarting) as error:
             last = str(error)
         if time.monotonic() >= deadline:
-            raise RuntimeError(f'health check for {url} failed: {last}')
+            raise RuntimeError(f'health check for {label} failed: {last}')
         time.sleep(2)
 
 
@@ -148,17 +156,26 @@ def reload_caddy():
           '--address', 'unix//run/nextnode/admin.sock')
 
 
-def caddy_connected(path):
-    containers = json.loads(run('/usr/bin/docker', 'network', 'inspect', '--format',
-                                '{{json .Containers}}', f'{path.name}_default')) or {}
-    return any(container['Name'] == 'nextnode-caddy' for container in containers.values())
+def caddy_networks():
+    return json.loads(run('/usr/bin/docker', 'container', 'inspect', '--format',
+                          '{{json .NetworkSettings.Networks}}', 'nextnode-caddy'))
 
 
-def service_address(path, name):
+class ServiceStarting(Exception):
+    pass
+
+
+def service_url(path, service):
+    name = service['name']
     container = compose(path, 'ps', '--quiet', name)
+    if not container:
+        raise ServiceStarting(f'{name} has no running container')
     template = '{{(index .NetworkSettings.Networks "' + path.name + '_default").IPAddress}}'
     address = run('/usr/bin/docker', 'container', 'inspect', '--format', template, container)
-    return ipaddress.IPv4Address(address)
+    if not address:
+        raise ServiceStarting(f'{name} has no container address yet')
+    ip = ipaddress.IPv4Address(address)
+    return f"http://{ip}:{service['port']}{service['healthPath']}"
 
 
 def route_lines(path, revision, route, upstream):
@@ -187,13 +204,14 @@ def apply(path, request, first=False):
     for service in services:
         name = service['name']
         compose(path, 'up', '--detach', '--no-deps', name)
-        port = service['port']
-        check_health(f"http://{service_address(path, name)}:{port}{service['healthPath']}", 60)
+        wait_for_health(lambda: service_url(path, service), f'{path.name}/{name}', 60)
         if route := service.get('route'):
-            lines.extend(route_lines(path, revision, route, f'{service_alias(path, name)}:{port}'))
+            upstream = f"{service_alias(path, name)}:{service['port']}"
+            lines.extend(route_lines(path, revision, route, upstream))
             routes.append((route['hostname'], service['healthPath']))
-    if not caddy_connected(path):
-        run('/usr/bin/docker', 'network', 'connect', f'{path.name}_default', 'nextnode-caddy')
+    network = f'{path.name}_default'
+    if network not in caddy_networks():
+        run('/usr/bin/docker', 'network', 'connect', network, 'nextnode-caddy')
     write(CADDY / f'{path.name}.conf', '\n'.join(lines))
     reload_caddy()
     status = 200
@@ -212,9 +230,9 @@ def restore(path, previous):
     fragment.unlink(missing_ok=True)
     reload_caddy()
     if (path / 'compose.json').exists():
-        networks = run('/usr/bin/docker', 'network', 'ls', '--format', '{{.Name}}').splitlines()
-        if f'{path.name}_default' in networks and caddy_connected(path):
-            run('/usr/bin/docker', 'network', 'disconnect', f'{path.name}_default', 'nextnode-caddy')
+        network = f'{path.name}_default'
+        if network in caddy_networks():
+            run('/usr/bin/docker', 'network', 'disconnect', network, 'nextnode-caddy')
         compose(path, 'down')
     return 'removed the first unhealthy application release'
 

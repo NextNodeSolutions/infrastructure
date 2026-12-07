@@ -1,13 +1,18 @@
 import { decoder } from '../domain/decode.ts'
 import { APP_PROVIDERS } from '../domain/hetzner-platform.ts'
 
+import { accountOf } from './cloudflare-api.ts'
+import { attachPublicBucket } from './cloudflare-hetzner.ts'
 import { maskSecret } from './github.ts'
 import { objectStorage } from './pulumi-hetzner-storage.ts'
-import { KEPT, importsOf, managedIn, openStack, optionsOf } from './pulumi.ts'
+import { KEPT, importsOf, managedIn, openStack } from './pulumi.ts'
 
 import type * as Cloudflare from '@pulumi/cloudflare'
 import type * as Pulumi from '@pulumi/pulumi'
-import type { OutputMap } from '@pulumi/pulumi/automation/index.js'
+import type {
+	ImportResource,
+	OutputMap,
+} from '@pulumi/pulumi/automation/index.js'
 import type * as Random from '@pulumi/random'
 import type * as Tls from '@pulumi/tls'
 import type {
@@ -87,14 +92,10 @@ function certificateFor(
 function provisionRoutes(
 	sdk: Sdk,
 	plan: AppProvision,
-	managed: readonly string[],
 ): Record<string, unknown> {
 	return Object.fromEntries(
 		plan.routes.flatMap(route => {
 			const proxied = route.mode === 'proxied'
-			const needsImport = !managed.some(urn =>
-				urn.endsWith(`::${DNS_RECORD_TYPE}::${route.hostname}`),
-			)
 			const record = new sdk.cloudflare.DnsRecord(
 				route.hostname,
 				{
@@ -106,11 +107,7 @@ function provisionRoutes(
 					ttl: proxied ? AUTOMATIC_TTL : RECORD_TTL,
 					comment: plan.owner,
 				},
-				optionsOf(
-					needsImport
-						? plan.existingRoutes.get(route.hostname)
-						: undefined,
-				),
+				{ ...KEPT, protect: false },
 			)
 			if (!proxied) return []
 			const material = certificateFor(sdk, route.hostname)
@@ -129,6 +126,9 @@ export async function provisionApp(plan: AppProvision): Promise<AppResources> {
 	])
 	const sdk = { cloudflare, random, tls, pulumi }
 	const managed = managedIn(await stack.exportStack())
+	const routes = missingDnsRecords(plan.existingRoutes, managed)
+	if (routes.length)
+		await stack.import({ resources: routes, generateCode: false })
 	const { buckets: bucketImports } = importsOf(
 		plan.retained,
 		managed,
@@ -136,7 +136,7 @@ export async function provisionApp(plan: AppProvision): Promise<AppResources> {
 	)
 	const { outputs } = await stack.up({
 		program: async () => {
-			const certificates = provisionRoutes(sdk, plan, managed)
+			const certificates = provisionRoutes(sdk, plan)
 			const secrets = Object.fromEntries(
 				plan.generatedSecrets.map(name => [
 					name,
@@ -156,7 +156,25 @@ export async function provisionApp(plan: AppProvision): Promise<AppResources> {
 			})
 		},
 	})
+	const account = accountOf(plan.credentials)
+	await Promise.all(
+		plan.publicBuckets.map(bucket => attachPublicBucket(account, bucket)),
+	)
 	return decodeResources(outputs)
+}
+
+function missingDnsRecords(
+	records: ReadonlyMap<string, string>,
+	managed: readonly string[],
+): ImportResource[] {
+	return [...records]
+		.filter(
+			([name]) =>
+				!managed.some(urn =>
+					urn.endsWith(`::${DNS_RECORD_TYPE}::${name}`),
+				),
+		)
+		.map(([name, id]) => ({ name, id, type: DNS_RECORD_TYPE }))
 }
 
 function decodeResources(outputs: OutputMap): AppResources {

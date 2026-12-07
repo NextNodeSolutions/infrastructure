@@ -1,6 +1,6 @@
 import { ask, decode, resultOf, resultsOf } from './cloudflare-api.ts'
 import { hostnameHolder } from './cloudflare.ts'
-import { isSuccess, NOT_FOUND } from './http.ts'
+import { NOT_FOUND } from './http.ts'
 
 import type { Fields } from '../domain/decode.ts'
 import type { HetznerRoute, PublicBucket } from '../domain/hetzner-release.ts'
@@ -63,25 +63,74 @@ export async function existingRoute(
 	return `${route.zone.id}/${decode.string(record, 'id')}`
 }
 
-export async function refuseExistingPublicBucket(
+function customDomainsPath(account: Account, bucket: PublicBucket): string {
+	return `/accounts/${account.id}/r2/buckets/${bucket.name}/domains/custom`
+}
+
+type BucketDomain = { readonly enabled: boolean }
+
+async function bucketDomain(
+	account: Account,
+	bucket: PublicBucket,
+): Promise<BucketDomain | undefined> {
+	const path = `${customDomainsPath(account, bucket)}/${encodeURIComponent(bucket.hostname)}`
+	const reply = await ask(account, 'GET', path)
+	if (reply.status === NOT_FOUND) return undefined
+	const domain = resultOf(
+		reply,
+		`read the R2 custom domain for ${bucket.name}`,
+		'custom domain',
+	)
+	const zoneId = decode.optionalString(domain, 'zoneId')
+	if (
+		decode.string(domain, 'domain') !== bucket.hostname ||
+		(zoneId && zoneId !== bucket.zone.id)
+	)
+		throw new Error(
+			`Cloudflare returned a different domain or zone for ${bucket.hostname}`,
+		)
+	if (typeof domain.enabled !== 'boolean')
+		throw new Error(
+			`Cloudflare did not report whether ${bucket.hostname} is enabled`,
+		)
+	return { enabled: domain.enabled }
+}
+
+export async function existingPublicBucket(
+	account: Account,
+	bucket: PublicBucket,
+): Promise<boolean> {
+	const records = await recordsAt(account, bucket.zone.id, bucket.hostname)
+	if (!records.length) return false
+	if (!(await bucketDomain(account, bucket)))
+		throw new Error(
+			`${bucket.hostname} already has an address outside the bucket ${bucket.name}`,
+		)
+	return true
+}
+
+export async function attachPublicBucket(
 	account: Account,
 	bucket: PublicBucket,
 ): Promise<void> {
-	const records = await recordsAt(account, bucket.zone.id, bucket.hostname)
-	if (!records.length) return
-	const domain = await ask(
-		account,
-		'GET',
-		`/accounts/${account.id}/r2/buckets/${bucket.name}/domains/custom/${encodeURIComponent(bucket.hostname)}`,
-	)
-	if (isSuccess(domain)) return
-	if (domain.status !== NOT_FOUND)
-		resultOf(
-			domain,
-			`check the R2 custom domain for ${bucket.name}`,
-			'custom domain',
-		)
-	throw new Error(
-		`${bucket.hostname} already has an address outside the bucket ${bucket.name}`,
+	const path = customDomainsPath(account, bucket)
+	const domain = await bucketDomain(account, bucket)
+	if (domain?.enabled) return
+	const reply = domain
+		? await ask(
+				account,
+				'PUT',
+				`${path}/${encodeURIComponent(bucket.hostname)}`,
+				{ enabled: true },
+			)
+		: await ask(account, 'POST', path, {
+				domain: bucket.hostname,
+				enabled: true,
+				zoneId: bucket.zone.id,
+			})
+	resultOf(
+		reply,
+		`enable ${bucket.hostname} on the R2 bucket ${bucket.name}`,
+		'custom domain',
 	)
 }
