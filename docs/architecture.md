@@ -58,8 +58,8 @@ Each job checks out this repository at `job.workflow_repository` and `job.workfl
 
 Node loads the TypeScript sources directly with type stripping and no build step. Check commands (`discover`, `check`, `build`) have zero third-party dependencies and install nothing. Deploy commands that read `nextnode.toml`, sign provenance, or talk to Cloudflare/Pulumi install the program's own dependencies after leaving the project tree, from this repository's lockfile, using the pnpm pinned in this repository's `package.json`, with `--frozen-lockfile --prod --ignore-scripts`:
 
-- **`plain` profile** (`--no-optional`): installs core runtime dependencies (TOML parsing and Sigstore signing) for `deploy-plan`, `deploy-discover`, and package builds/verifications/releases.
-- **`deploying` profile**: includes optional dependencies (Wrangler, Pulumi, Cloudflare provider, SigV4 signing) for Worker builds, verifications, and releases.
+- **`plain` profile** (`--no-optional`): installs core runtime dependencies (TOML parsing and Sigstore signing) for `deploy-plan`, `deploy-discover`, `deploy-verify`, Hetzner image builds, and package builds and releases.
+- **`deploying` profile**: includes the optional providers and deployment tools used by Worker builds and Worker or Hetzner releases.
 
 Third-party packages are dynamically imported only where called, keeping check commands and dependency-free commands (`deploy-anchor`, `check-npm-publisher`) runnable with nothing installed.
 

@@ -104,7 +104,11 @@ function refuseUnusableBindings(
 
 // A path of the file stays inside the directory the file lives in: the build reads what
 // it names, so a path that climbs out would reach another package's files.
-function inside(path: string, key: string, refuse: Decoding['refuse']): string {
+export function inside(
+	path: string,
+	key: string,
+	refuse: Decoding['refuse'],
+): string {
 	const leaves =
 		path === '' ||
 		path.startsWith('/') ||
@@ -151,7 +155,10 @@ function decodeCache(fields: Fields, { decode }: Decoding): Cache | undefined {
 	return { enabled: decode.boolean(cache, 'enabled') }
 }
 
-function decodeBinding(entry: Fields, { decode, refuse }: Decoding): string {
+export function decodeBinding(
+	entry: Fields,
+	{ decode, refuse }: Decoding,
+): string {
 	const binding = decode.string(entry, 'binding')
 	if (!BINDING.test(binding)) {
 		throw refuse(
@@ -178,14 +185,14 @@ function decodeBucket(entry: Fields, decoding: Decoding): Bucket {
 	return { binding: decodeBinding(entry, decoding) }
 }
 
-function decodeVariables(
+export function decodeVariables(
 	fields: Fields,
 	{ decode }: Decoding,
 ): Readonly<Record<string, string>> {
 	return decode.stringRecord(fields.vars ?? {}, 'vars')
 }
 
-function decodeDomain(
+export function decodeDomain(
 	fields: Fields,
 	{ decode, refuse }: Decoding,
 ): string | undefined {

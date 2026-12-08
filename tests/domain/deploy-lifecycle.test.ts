@@ -188,8 +188,8 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 	})
 
 	it('selects install profiles and builds publish/build commands safely', () => {
-		expect(installProfileOf('worker')).toBe('deploying')
-		expect(installProfileOf('package')).toBe('plain')
+		expect(installProfileOf('worker', 'release')).toBe('deploying')
+		expect(installProfileOf('package', 'release')).toBe('plain')
 		expect(programInstall('plain').args).toContain('--no-optional')
 		expect(programInstall('deploying').args).not.toContain('--no-optional')
 

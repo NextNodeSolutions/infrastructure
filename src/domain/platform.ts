@@ -112,6 +112,24 @@ export function decodeVaultConfig(raw: RawVaultConfig): VaultConfig {
 	}
 }
 
+export function tailnetSuffix(status: TailnetStatus): string {
+	return status.magicDnsSuffix.toLowerCase().replace(/\.$/, '')
+}
+
+// True when hostname is a reachable peer of a running tailnet with MagicDNS.
+export function isTailnetPeer(
+	hostname: string,
+	status: TailnetStatus,
+): boolean {
+	return (
+		status.backendState === RUNNING_STATE &&
+		status.magicDnsEnabled &&
+		status.peerHostnames.some(
+			peer => peer.toLowerCase().replace(/\.$/, '') === hostname,
+		)
+	)
+}
+
 // Ensures the configured vault hostname belongs to the live tailnet peer map before
 // minting an OIDC JWT, preventing single-secret overrides from leaking a token off-tailnet.
 export function refuseUntrustedTailnetHost(
@@ -123,7 +141,7 @@ export function refuseUntrustedTailnetHost(
 			`Tailscale must be running before logging into the vault (state: ${status.backendState})`,
 		)
 	}
-	const suffix = status.magicDnsSuffix.toLowerCase().replace(/\.$/, '')
+	const suffix = tailnetSuffix(status)
 	if (!status.magicDnsEnabled || !suffix) {
 		throw new Error('Tailscale MagicDNS must be enabled on this tailnet')
 	}
@@ -136,10 +154,7 @@ export function refuseUntrustedTailnetHost(
 			`${VAULT_VARIABLES.url} does not belong to the connected tailnet`,
 		)
 	}
-	const matchesPeer = status.peerHostnames.some(
-		peer => peer.toLowerCase().replace(/\.$/, '') === hostname,
-	)
-	if (!matchesPeer) {
+	if (!isTailnetPeer(hostname, status)) {
 		throw new Error(
 			`${VAULT_VARIABLES.url} is not an accessible peer on the connected tailnet`,
 		)
@@ -154,6 +169,23 @@ export const PLATFORM_SECRETS = {
 
 export type PlatformCredentials = {
 	readonly [Name in keyof typeof PLATFORM_SECRETS]: string
+}
+
+export const HETZNER_SECRETS = {
+	hetznerToken: 'HETZNER_API_TOKEN',
+	tailscaleId: 'TS_OAUTH_CLIENT_ID',
+	tailscaleSecret: 'TS_OAUTH_SECRET',
+} as const
+
+export const APP_VAULT_VARIABLES = {
+	identity: 'NEXTNODE_APP_INFISICAL_IDENTITY_ID',
+	project: 'NEXTNODE_APP_INFISICAL_PROJECT_ID',
+} as const
+
+export const APP_VAULT_AUDIENCE = 'nextnode-app-deploy'
+
+export type HetznerCredentials = PlatformCredentials & {
+	readonly [Name in keyof typeof HETZNER_SECRETS]: string
 }
 
 export type CloudflareCredentials = Pick<

@@ -29,7 +29,10 @@ const ROUTED_ELSEWHERE: Record<
 	'ruleset with npm caller': {
 		package: 'publishes through the package repository workflow',
 	},
-	'npm caller': { worker: 'Workers deploy through the organization ruleset' },
+	'npm caller': {
+		worker: 'Workers deploy through the organization ruleset',
+		hetzner: 'Hetzner services deploy through the organization ruleset',
+	},
 }
 
 function routeRows(

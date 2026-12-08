@@ -16,20 +16,23 @@ function refuseOtherPlatform(): void {
 	)
 }
 
-async function pinnedArchive(): Promise<Buffer> {
-	const response = await fetch(PULUMI_CLI.archive, {
+export async function pinnedArchive(
+	url: string,
+	sha256: string,
+): Promise<Buffer> {
+	const response = await fetch(url, {
 		signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
 	})
 	if (!response.ok) {
 		throw new Error(
-			`Downloading the Pulumi CLI from ${PULUMI_CLI.archive} answered HTTP ${response.status}: re-run the failed jobs`,
+			`Downloading ${url} answered HTTP ${response.status}: re-run the failed jobs`,
 		)
 	}
 	const archive = Buffer.from(await response.arrayBuffer())
 	const digest = createHash('sha256').update(archive).digest('hex')
-	if (digest !== PULUMI_CLI.sha256) {
+	if (digest !== sha256) {
 		throw new Error(
-			`The Pulumi CLI archive has the digest ${digest}, and the program pins ${PULUMI_CLI.sha256}: nothing was installed`,
+			`The archive at ${url} has the digest ${digest}, and the program pins ${sha256}: nothing was installed`,
 		)
 	}
 	return archive
@@ -42,6 +45,9 @@ export async function installPulumi(root: string): Promise<void> {
 	const archive = join(root, 'pulumi.tar.gz')
 	const binaries = join(root, 'bin')
 	mkdirSync(binaries, { recursive: true })
-	writeFileSync(archive, await pinnedArchive())
+	writeFileSync(
+		archive,
+		await pinnedArchive(PULUMI_CLI.archive, PULUMI_CLI.sha256),
+	)
 	await stream(unpackPulumi(archive, binaries), root)
 }

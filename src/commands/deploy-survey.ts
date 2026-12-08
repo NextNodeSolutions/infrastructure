@@ -16,6 +16,7 @@ import { MANIFEST_FILE } from '../domain/manifest.ts'
 import { refusal } from '../domain/refusal.ts'
 
 import { planRows } from './deploy-verdicts.ts'
+import { assignedTarget } from './hetzner-job.ts'
 
 import type { Checkout } from '../adapters/checkout.ts'
 import type { GitHub } from '../adapters/github-api.ts'
@@ -56,6 +57,15 @@ export async function survey(
 		),
 	)
 	refuseSharedNames(subjects.map(subject => subject.deployable))
+	for (const subject of subjects) {
+		if (subject.declaration.kind === 'hetzner')
+			assignedTarget(
+				programRoot(),
+				event.repositoryId,
+				subject.deployable,
+				subject.declaration,
+			)
+	}
 	const rows = await planRows(subjects, {
 		api,
 		checkout,

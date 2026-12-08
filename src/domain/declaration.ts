@@ -40,7 +40,40 @@ export type PackageDeclaration = {
 	readonly access: PackageAccess
 }
 
-export type Declaration = WorkerDeclaration | PackageDeclaration
+export type HetznerService = {
+	readonly name: string
+	readonly context: string
+	readonly dockerfile: string
+	readonly port: number
+	readonly route: { readonly hostname: string } | undefined
+	readonly healthPath: string
+	readonly dependsOn: readonly string[]
+	readonly secrets: readonly string[]
+	readonly generatedSecrets: readonly string[]
+	readonly needsR2: boolean
+	readonly needsPostgres: boolean
+}
+
+export type HetznerPostgres = {
+	readonly backups: boolean
+}
+
+export type HetznerBucket = Bucket & { readonly hostname: string | undefined }
+
+export type HetznerDeclaration = {
+	readonly kind: 'hetzner'
+	readonly vps: string
+	readonly hostname: string
+	readonly services: readonly HetznerService[]
+	readonly postgres: HetznerPostgres | undefined
+	readonly buckets: readonly HetznerBucket[]
+	readonly variables: Readonly<Record<string, string>>
+}
+
+export type Declaration =
+	| WorkerDeclaration
+	| PackageDeclaration
+	| HetznerDeclaration
 
 // Production keeps the bare name, so an environment added later takes its own name as a
 // suffix and renames nothing that already serves.

@@ -1,6 +1,9 @@
 import { decoder } from '../domain/decode.ts'
 import {
+	APP_VAULT_AUDIENCE,
+	APP_VAULT_VARIABLES,
 	decodeVaultConfig,
+	HETZNER_SECRETS,
 	PLATFORM_SECRETS,
 	refuseUntrustedTailnetHost,
 	VAULT_VARIABLES,
@@ -15,6 +18,7 @@ import { until } from './wait.ts'
 
 import type {
 	CloudflareCredentials,
+	HetznerCredentials,
 	PlatformCredentials,
 	RawVaultConfig,
 	VaultConfig,
@@ -110,8 +114,10 @@ async function readSecret(
 async function openVault(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
+	audience?: string,
 ): Promise<{ readonly vault: VaultConfig; readonly token: string }> {
-	const vault = decodeVaultConfig(raw)
+	const config = decodeVaultConfig(raw)
+	const vault = { ...config, audience: audience ?? config.audience }
 	maskSecret(vault.hostname)
 	maskSecret(vault.api)
 	refuseUntrustedTailnetHost(vault.hostname, await readTailnetStatus())
@@ -139,7 +145,13 @@ export async function provisioningCredentials(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
 ): Promise<PlatformCredentials> {
-	const { vault, token } = await openVault(identity, raw)
+	return platformSecrets(await openVault(identity, raw))
+}
+
+async function platformSecrets({
+	vault,
+	token,
+}: Awaited<ReturnType<typeof openVault>>): Promise<PlatformCredentials> {
 	const [cloudflareToken, cloudflareAccount, statePassphrase] =
 		await Promise.all([
 			readSecret(vault, token, PLATFORM_SECRETS.cloudflareToken),
@@ -149,4 +161,65 @@ export async function provisioningCredentials(
 	maskSecret(cloudflareToken)
 	maskSecret(statePassphrase)
 	return { cloudflareToken, cloudflareAccount, statePassphrase }
+}
+
+export async function hetznerCredentials(
+	identity: RunIdentity,
+	raw: RawVaultConfig,
+): Promise<HetznerCredentials> {
+	const session = await openVault(identity, raw)
+	const { vault, token } = session
+	const [platform, hetznerToken, tailscaleId, tailscaleSecret] =
+		await Promise.all([
+			platformSecrets(session),
+			readSecret(vault, token, HETZNER_SECRETS.hetznerToken),
+			readSecret(vault, token, HETZNER_SECRETS.tailscaleId),
+			readSecret(vault, token, HETZNER_SECRETS.tailscaleSecret),
+		])
+	maskSecret(hetznerToken)
+	maskSecret(tailscaleSecret)
+	return { ...platform, hetznerToken, tailscaleId, tailscaleSecret }
+}
+
+export type RawAppVault = {
+	readonly [Key in keyof typeof APP_VAULT_VARIABLES]: string | undefined
+}
+
+export function takeAppVaultConfig(): RawAppVault {
+	return {
+		project: takeOptionalVariable(APP_VAULT_VARIABLES.project),
+		identity: takeOptionalVariable(APP_VAULT_VARIABLES.identity),
+	}
+}
+
+export async function appSecrets(
+	identity: RunIdentity,
+	platform: RawVaultConfig,
+	app: RawAppVault,
+	names: readonly string[],
+): Promise<Readonly<Record<string, string>>> {
+	const { project, identity: appIdentity } = app
+	if (!names.length) return {}
+	if (!project || !appIdentity)
+		throw new Error(
+			`Hetzner runtime secrets need ${APP_VAULT_VARIABLES.project} and ${APP_VAULT_VARIABLES.identity} set to the repository vault and its identity`,
+		)
+	if (project === platform.project || appIdentity === platform.identity)
+		throw new Error(
+			'Hetzner runtime secrets require a separate repository vault and OIDC identity',
+		)
+	const { vault, token } = await openVault(
+		identity,
+		{ url: platform.url, project, identity: appIdentity },
+		APP_VAULT_AUDIENCE,
+	)
+	return Object.fromEntries(
+		await Promise.all(
+			[...new Set(names)].map(async name => {
+				const secret = await readSecret(vault, token, name)
+				if (secret) maskSecret(secret)
+				return [name, secret]
+			}),
+		),
+	)
 }

@@ -12,7 +12,7 @@ flowchart TD
     W --> E[One deployable per file, named after the repository and the package]
 ```
 
-One `nextnode.toml` declares one deployable: either a Cloudflare Worker or an npm package. A single-package repository places it at the repository root. A pnpm workspace places it beside each deployable workspace member's `package.json` and never at the root: a workspace root is a dependency of every member, so a root `nextnode.toml` is refused with an annotation on the file.
+One `nextnode.toml` declares one deployable: a Cloudflare Worker, a Hetzner application, or an npm package. A single-package repository places it at the repository root. A pnpm workspace places it beside each deployable workspace member's `package.json` and never at the root: a workspace root is a dependency of every member, so a root `nextnode.toml` is refused with an annotation on the file.
 
 A repository with no `nextnode.toml` deploys nothing and its deployment runs end green. A repository that has a root `nextnode.toml` without a root `package.json` is refused because deployment jobs need `packageManager` and `engines.node`. The `package.json` beside each `nextnode.toml` provides the package's `name`, its optional `build` script, and (for npm packages) its `version`.
 
@@ -77,6 +77,39 @@ Constraints enforced on Worker files:
 When `[cache]` sets `enabled = true`, Cloudflare serves cacheable responses from the Worker's edge cache without running the Worker, following the response's `Cache-Control` headers, and the Worker can purge its own cache from code. By default the Worker version is part of the cache key, so each new deployment starts with an empty cache and never serves responses cached by a previous version.
 
 At release time, [src/domain/wrangler-config.ts](../src/domain/wrangler-config.ts) generates the full Wrangler configuration from the decoded declaration, the derived names, the provisioned D1 IDs, and the pre-bundled artifact (`no_bundle: true`, `find_additional_modules: true`, custom domain `routes` with `workers_dev: false` or `workers_dev: true` when no domain is declared, `preview_urls: false`, and `observability: { enabled: true }`).
+
+## A Hetzner application
+
+```toml
+[deploy]
+vps = "team-web"
+health = "/healthz"
+
+[environments.production]
+domain = "web.example.com"
+
+[hetzner]
+port = 3000
+```
+
+Ask a platform maintainer to assign the immutable GitHub repository ID and its application hostname to a VPS in [vps-assignments.json](../vps-assignments.json). An assignment with one repository is dedicated. Authorize more than one repository on the same assignment to share the host. The platform selects its server type and location. Changing a deployed application's assignment requires an operator-led migration.
+
+Use `[hetzner]` for a single service or `[hetzner.services.<name>]` for each service of an application. One exposed service serves `environments.production.domain`. An exposed service with `subdomain` serves that prefix below the application hostname. Each service needs an HTTP health endpoint, including services with `expose = false`.
+
+| Key                            | Meaning                                                                                                                                              |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`, `dockerfile`        | Docker build context and Dockerfile below the deployable directory. The default context is `.` and the default Dockerfile is `Dockerfile` within it. |
+| `port`, `health`               | Container HTTP port and health path. The service inherits `[deploy].health` when it omits `health`.                                                  |
+| `depends_on`                   | Service names that must be healthy before this service starts.                                                                                       |
+| `expose`, `subdomain`          | Serve the endpoint publicly when `expose` is true or omitted. Set `subdomain` to serve under a subdomain of the application hostname.                |
+| `secrets`, `generated_secrets` | Environment variable names read from the repository's vault or generated into encrypted Pulumi state.                                                |
+| `needs`                        | List `r2` for application buckets and `postgres` for `DATABASE_URL` when `[hetzner.postgres]` is declared.                                           |
+| `[[r2_buckets]]`               | Each entry has a `binding` and can set `public_subdomain` for a public bucket hostname beneath the application domain.                               |
+| `[vars]`                       | String environment values provided to all services in this application.                                                                              |
+
+Services reach each other by Compose service name and container port. The platform sets `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_<BINDING>` for services that request R2. Environment keys must be uppercase and unique within each service.
+
+Add `[hetzner.postgres]` for a PostgreSQL service with a persistent volume. Set `version = 18` or omit it. `backups` defaults to `true`, which enables WAL archiving, daily physical backups and daily logical dumps in a derived private R2 bucket. PostgreSQL has no public port. Services that request `postgres` get an application-role connection URL, and the PostgreSQL service alone receives the backup credentials.
 
 ## A package
 

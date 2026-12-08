@@ -1,5 +1,5 @@
 import { refuseAnythingButFiles } from '../adapters/artifact-files.ts'
-import { currentRun, requiredVariable } from '../adapters/environment.ts'
+import { requiredVariable } from '../adapters/environment.ts'
 import { readPullRequestEvent } from '../adapters/event.ts'
 import { takeGitHub } from '../adapters/github-api.ts'
 import {
@@ -10,19 +10,19 @@ import { writeSummary } from '../adapters/github.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
 import { takeRunIdentity } from '../adapters/run-identity.ts'
-import { takeVaultConfig } from '../adapters/vault.ts'
+import { takeAppVaultConfig, takeVaultConfig } from '../adapters/vault.ts'
 import { installProfileOf } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderJobFailure, renderReleased } from '../domain/deploy-summary.ts'
 import { refuseUnlessStanding } from '../domain/occasion.ts'
 import { causeOf } from '../domain/refusal.ts'
-import { runUrl } from '../domain/run.ts'
 
 import {
 	artifactDirectory,
 	refuseStale,
 	requestedDeployable,
 } from './deploy-job.ts'
+import { releaseHetzner } from './release-hetzner.ts'
 import { releasePackage } from './release-package.ts'
 import { committedSubject } from './release-subject.ts'
 import { releaseWorker } from './release-worker.ts'
@@ -42,29 +42,41 @@ export async function deployRelease(): Promise<void> {
 	const api = takeGitHub(event)
 	const identity = takeRunIdentity()
 	const vault = takeVaultConfig()
+	const appVault = takeAppVaultConfig()
 	refuseUnlessStanding(event)
 	const requested = requestedDeployable()
 	const root = programRoot()
-	await refuseStale(
-		api,
-		{ name: requested.name, commit: event.headSha },
-		event.defaultBranch,
-	)
-	await installDependencies(root, installProfileOf(requested.kind))
+	const target = { name: requested.name, commit: event.headSha }
+	const refuseStaleRelease = (): Promise<void> =>
+		refuseStale(api, target, event.defaultBranch)
+	await refuseStaleRelease()
+	await installDependencies(root, installProfileOf(requested.kind, 'release'))
 	const subject = await committedSubject(api, event, requested)
-	const { name } = subject.deployable
 	const artifact = artifactDirectory(workspace)
 	refuseAnythingButFiles(artifact)
 	const context = { event, root, artifact, identity, vault }
 	const { declaration } = subject
-	await recorded(api, { name, commit: event.headSha }, () =>
-		declaration.kind === 'package'
-			? releasePackage(subject, declaration, context)
-			: releaseWorker(subject, declaration, context),
-	)
+	await recorded(api, target, () => {
+		switch (declaration.kind) {
+			case 'package':
+				return releasePackage(subject, declaration, context)
+			case 'worker':
+				return releaseWorker(subject, declaration, context)
+			case 'hetzner':
+				return releaseHetzner(
+					{ ...subject, declaration },
+					{
+						...context,
+						appVault,
+						token: api.token,
+						refuseStaleRelease,
+					},
+				)
+			default:
+				throw new Error('Unsupported deployable declaration')
+		}
+	})
 }
-
-type Outcome = Pick<DeploymentStatus, 'state' | 'description' | 'url'>
 
 // GitHub keeps the record: the environment named after the deployable shows what serves,
 // and its last success is the commit the next run compares with.
@@ -73,15 +85,14 @@ async function recorded(
 	{ name, commit }: ReleaseTarget,
 	release: () => Promise<Released>,
 ): Promise<void> {
-	const logUrl = runUrl(currentRun())
 	const at = short(commit)
 	const deployment = await createDeployment(api, {
 		environment: name,
 		commit,
 		description: `Deploy ${at}`,
 	})
-	const report = (outcome: Outcome): Promise<void> =>
-		reportDeployment(api, deployment, { ...outcome, logUrl })
+	const report = (outcome: DeploymentStatus): Promise<void> =>
+		reportDeployment(api, deployment, outcome)
 	await report({
 		state: 'in_progress',
 		description: `Deploying ${at}`,

@@ -38,7 +38,7 @@ export function verifyOutputs(
 	program: string,
 	kind: Declaration['kind'],
 ): VerifyOutputs {
-	return { program, vault: kind === 'worker' ? VAULT_NEEDED : '' }
+	return { program, vault: kind === 'package' ? '' : VAULT_NEEDED }
 }
 
 export function deployOutputs(deploying: Deploying): DeployOutputs {
