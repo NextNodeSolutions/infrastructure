@@ -62,7 +62,7 @@ async function refuseTaken(
 	return true
 }
 
-type ClaimedWorker = {
+export type ClaimedWorker = {
 	readonly tags: readonly string[]
 	readonly backend: StateBackend
 	readonly isFirstHostnameAttachment: boolean

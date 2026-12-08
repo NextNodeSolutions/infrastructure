@@ -32,7 +32,7 @@ export type Convergence = StackConfiguration & {
 	readonly retained: RetainedStores
 }
 
-type ProviderArchive = {
+export type ProviderArchive = {
 	readonly name: string
 	readonly version: string
 	readonly sha256: string
@@ -42,7 +42,7 @@ type CloudflareSdk = typeof CloudflareProvider
 type Program = () => Promise<Record<string, unknown>>
 
 // The import id of a store, by binding.
-type Imports = {
+export type Imports = {
 	readonly databases: Readonly<Record<string, string>>
 	readonly buckets: Readonly<Record<string, string>>
 }

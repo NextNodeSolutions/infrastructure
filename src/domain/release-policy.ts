@@ -124,9 +124,7 @@ export function servesUploadedVersion(
 	])
 }
 
-export function formatDistribution(
-	distribution: readonly TrafficSlice[],
-): string {
+function formatDistribution(distribution: readonly TrafficSlice[]): string {
 	return distribution
 		.map(({ version, percentage }) => `\`${version}\` (${percentage}%)`)
 		.join(', ')

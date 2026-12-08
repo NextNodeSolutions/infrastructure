@@ -103,7 +103,7 @@ export function succeeds(command: Command, cwd: string): Promise<boolean> {
 	})
 }
 
-type InputExchange = {
+export type InputExchange = {
 	readonly cwd: string
 	readonly environment: ToolEnvironment
 	readonly input: Iterable<string | Buffer> | AsyncIterable<string | Buffer>

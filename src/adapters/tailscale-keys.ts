@@ -10,7 +10,10 @@ const OAUTH_TIMEOUT = 30_000
 const API = 'https://api.tailscale.com/api/v2'
 const decode = decoder(message => new Error(`Tailscale: ${message}`))
 
-type Credentials = Pick<HetznerCredentials, 'tailscaleId' | 'tailscaleSecret'>
+export type Credentials = Pick<
+	HetznerCredentials,
+	'tailscaleId' | 'tailscaleSecret'
+>
 
 async function accessToken(credentials: Credentials): Promise<string> {
 	const oauth = await fetch(`${API}/oauth/token`, {

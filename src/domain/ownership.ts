@@ -82,7 +82,7 @@ export function ownershipOf(reservation: Reservation): Ownership {
 	}
 }
 
-type HetznerReservation = {
+export type HetznerReservation = {
 	readonly repositoryId: string
 	readonly application: string
 	readonly vps: string

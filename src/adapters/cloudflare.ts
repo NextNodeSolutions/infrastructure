@@ -29,7 +29,7 @@ const PERCENTAGE_STRATEGY = 'percentage'
 const DEPLOYMENT_STRATEGIES = [PERCENTAGE_STRATEGY] as const
 const WORKER_NOT_FOUND_CODE = 10007
 
-type StateKeys = {
+export type StateKeys = {
 	readonly accessKeyId: string
 	readonly secretAccessKey: string
 	readonly region: string

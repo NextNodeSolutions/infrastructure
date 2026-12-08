@@ -13,9 +13,13 @@ import type { GitHub } from './github-api.ts'
 const releaseJob = (environment: string): string => `Release ${environment}`
 const decode = decoder(message => new Error(`GitHub release proof: ${message}`))
 
-type ReleaseProof = {
+export type RecordedRelease = {
+	readonly id: number
 	readonly commit: string
 	readonly environment: string
+}
+
+type ReleaseProof = Omit<RecordedRelease, 'id'> & {
 	readonly logUrl: string
 }
 
@@ -67,8 +71,6 @@ async function wasReleasedByPipeline(
 	if (run.workflow_url !== requiredWorkflow) return false
 	return hasSuccessfulRelease(api, runId, proof.environment)
 }
-
-type RecordedRelease = Omit<ReleaseProof, 'logUrl'> & { readonly id: number }
 
 async function hasReleaseProof(
 	api: GitHub,

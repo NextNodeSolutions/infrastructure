@@ -8,7 +8,7 @@ import type {
 	RuntimeService,
 } from '../domain/hetzner-release.ts'
 
-type Runtime = {
+export type Runtime = {
 	readonly postgres: RuntimePostgres | undefined
 	readonly services: readonly RuntimeService[]
 }
