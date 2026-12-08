@@ -57,15 +57,54 @@ export type Reservation = {
 	readonly plan: ResourcePlan
 }
 
+export function bucketClaimKey(bucket: string): string {
+	return `r2/${bucket}`
+}
+
+function ownerOf(repositoryId: string, deployable: string): string {
+	return `${repositoryId}/${deployable}`
+}
+
+export function hostnameClaimKey(hostname: string): string {
+	return `hostnames/${hostname}`
+}
+
 export function ownershipOf(reservation: Reservation): Ownership {
 	const { repositoryId, worker, hostname, plan } = reservation
 	return {
-		owner: `${repositoryId}/${worker}`,
+		owner: ownerOf(repositoryId, worker),
 		keys: [
 			workerClaimKey(worker),
-			...(hostname ? [`hostnames/${hostname}`] : []),
+			...(hostname ? [hostnameClaimKey(hostname)] : []),
 			...plan.databases.map(database => `d1/${database.name}`),
-			...plan.buckets.map(bucket => `r2/${bucket.name}`),
+			...plan.buckets.map(bucket => bucketClaimKey(bucket.name)),
 		],
+	}
+}
+
+type HetznerReservation = {
+	readonly repositoryId: string
+	readonly application: string
+	readonly vps: string
+	readonly hostnames: readonly string[]
+	readonly plan: ResourcePlan
+}
+
+export function hetznerOwnershipOf(reservation: HetznerReservation): {
+	readonly placement: Ownership
+	readonly application: Ownership
+} {
+	const { repositoryId, application, vps, hostnames, plan } = reservation
+	const owner = ownerOf(repositoryId, application)
+	return {
+		placement: { owner: vps, keys: [`hetzner/placement/${owner}`] },
+		application: {
+			owner,
+			keys: [
+				`hetzner/applications/${application}`,
+				...hostnames.map(hostnameClaimKey),
+				...plan.buckets.map(bucket => bucketClaimKey(bucket.name)),
+			],
+		},
 	}
 }

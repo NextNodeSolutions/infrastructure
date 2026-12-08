@@ -69,7 +69,7 @@ async function verdictOf(
 	sinceDeployed: SinceDeployed,
 ): Promise<Verdict> {
 	const { deployable } = subject
-	if (subject.declaration.kind === 'worker') {
+	if (subject.declaration.kind !== 'package') {
 		const deployed = await lastDeployedCommit(evidence.api, deployable.name)
 		return deployed
 			? verdictFor(deployable, deployed, await sinceDeployed(deployed))
@@ -84,7 +84,7 @@ async function verdictOf(
 	})
 }
 
-// Workers use the deployed commit recorded on GitHub. Packages use the registry version.
+// Direct deployments use the deployed commit recorded on GitHub. Packages use the registry version.
 export function planRows(
 	subjects: readonly Subject[],
 	evidence: Evidence,

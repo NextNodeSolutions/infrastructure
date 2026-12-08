@@ -1,5 +1,8 @@
 import { spawn } from 'node:child_process'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Command } from '../domain/commands.ts'
 import type { ToolEnvironment } from './environment.ts'
 
@@ -98,6 +101,94 @@ export function succeeds(command: Command, cwd: string): Promise<boolean> {
 		child.on('error', reject)
 		child.on('close', code => resolve(code === 0))
 	})
+}
+
+type InputExchange = {
+	readonly cwd: string
+	readonly environment: ToolEnvironment
+	readonly input: Iterable<string | Buffer> | AsyncIterable<string | Buffer>
+	readonly timeoutMs: number
+	readonly proof?: string
+}
+
+const MAX_ERROR_CHUNKS = 20
+
+function authenticateOutput(
+	child: ChildProcessWithoutNullStreams,
+	output: readonly Buffer[],
+	proof: string,
+): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const check = (): void => {
+			const printed = collected(output)
+			const newline = printed.indexOf('\n')
+			if (newline < 0 && printed.length <= proof.length) return
+			child.stdout.off('data', check)
+			if (printed.slice(0, newline) === proof) resolve()
+			else
+				reject(
+					new Error(
+						'VPS bootstrap identity did not match the provisioned server',
+					),
+				)
+		}
+		child.stdout.on('data', check)
+		child.once('close', () =>
+			reject(new Error('VPS did not report its bootstrap identity')),
+		)
+	})
+}
+
+function waitForClose(
+	child: ChildProcessWithoutNullStreams,
+	command: Command,
+	errors: readonly Buffer[],
+): Promise<void> {
+	return new Promise((resolve, reject) => {
+		child.once('error', reject)
+		child.once('close', code => {
+			if (code === 0) resolve()
+			else
+				reject(
+					new Error(
+						`${describe(command)} exited with ${code ?? 'a signal'} ${collected(errors).replaceAll(/\s+/g, ' ').trim()}`.trim(),
+					),
+				)
+		})
+	})
+}
+
+export async function withInput(
+	command: Command,
+	{ cwd, environment, input, timeoutMs, proof }: InputExchange,
+): Promise<string> {
+	const child = spawn(command.program, command.args, {
+		cwd,
+		env: environment,
+		stdio: 'pipe',
+		signal: AbortSignal.timeout(timeoutMs),
+	})
+	const output: Buffer[] = []
+	const errors: Buffer[] = []
+	let authenticated = !proof
+	child.stdout.on('data', (chunk: Buffer) => output.push(chunk))
+	child.stderr.on('data', (chunk: Buffer) => {
+		if (authenticated && errors.length < MAX_ERROR_CHUNKS)
+			errors.push(chunk)
+	})
+	const exited = waitForClose(child, command, errors)
+	const deliver = async (): Promise<void> => {
+		if (proof) await authenticateOutput(child, output, proof)
+		authenticated = true
+		await pipeline(Readable.from(input), child.stdin)
+	}
+	try {
+		await Promise.all([exited, deliver()])
+		const reported = collected(output)
+		return proof ? reported.slice(proof.length + 1) : reported
+	} finally {
+		if (child.exitCode === null && child.signalCode === null) child.kill()
+	}
 }
 
 export async function runInOrder(

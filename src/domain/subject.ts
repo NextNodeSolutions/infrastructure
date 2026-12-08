@@ -4,7 +4,7 @@ import { decodeNextnodeToml } from './nextnode-toml.ts'
 import { refusal } from './refusal.ts'
 import { NO_RESOURCES, resourcePlan } from './resources.ts'
 
-import type { Declaration } from './declaration.ts'
+import type { Declaration, HetznerDeclaration } from './declaration.ts'
 import type { Deployable } from './deployable.ts'
 import type { Manifest } from './manifest.ts'
 import type { ResourcePlan } from './resources.ts'
@@ -14,6 +14,10 @@ export type Subject = {
 	readonly declaration: Declaration
 	readonly manifest: Manifest
 	readonly resources: ResourcePlan
+}
+
+export type HetznerSubject = Subject & {
+	readonly declaration: HetznerDeclaration
 }
 
 export type Sources = {
@@ -45,9 +49,9 @@ export function subjectOf(
 		declaration,
 		manifest,
 		resources:
-			declaration.kind === 'worker'
-				? resourcePlan(deployable, declaration)
-				: NO_RESOURCES,
+			declaration.kind === 'package'
+				? NO_RESOURCES
+				: resourcePlan(deployable, declaration),
 	}
 }
 

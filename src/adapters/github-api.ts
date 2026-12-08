@@ -28,7 +28,7 @@ export type GitHub = {
 // of the environment so that no process the job starts afterwards inherits it.
 export function takeGitHub(
 	event: Pick<PullRequestEvent, 'owner' | 'repository'>,
-): GitHub {
+): GitHub & { readonly token: string } {
 	const token = takeVariable('GITHUB_TOKEN')
 	const root = `${API}/repos/${event.owner}/${event.repository}`
 	const headers = (accept: string): Record<string, string> => ({
@@ -37,6 +37,7 @@ export function takeGitHub(
 		'x-github-api-version': '2022-11-28',
 	})
 	return {
+		token,
 		get: (path, accept = JSON_REPLY) =>
 			send({
 				method: 'GET',

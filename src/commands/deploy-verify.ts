@@ -6,7 +6,6 @@ import { writeOutputs } from '../adapters/github.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
 import { dropRunIdentity } from '../adapters/run-identity.ts'
-import { installProfileOf } from '../domain/deploy-commands.ts'
 import { verifyOutputs } from '../domain/deploy-outputs.ts'
 import { refuseUnlessStanding } from '../domain/occasion.ts'
 
@@ -15,6 +14,7 @@ import {
 	refuseStale,
 	requestedDeployable,
 } from './deploy-job.ts'
+import { assignedTarget, refuseUnexpectedImages } from './hetzner-job.ts'
 import { committedSubject } from './release-subject.ts'
 
 // Runs inside the Release job before any OIDC credential is used (including Tailscale):
@@ -33,8 +33,18 @@ export async function deployVerify(): Promise<void> {
 		{ name: requested.name, commit: event.headSha },
 		event.defaultBranch,
 	)
-	await installDependencies(root, installProfileOf(requested.kind))
+	await installDependencies(root, 'plain')
 	const subject = await committedSubject(api, event, requested)
-	refuseAnythingButFiles(artifactDirectory(workspace))
+	const artifact = artifactDirectory(workspace)
+	refuseAnythingButFiles(artifact)
+	if (subject.declaration.kind === 'hetzner') {
+		assignedTarget(
+			root,
+			event.repositoryId,
+			subject.deployable,
+			subject.declaration,
+		)
+		refuseUnexpectedImages(artifact, subject.declaration)
+	}
 	writeOutputs(verifyOutputs(root, subject.declaration.kind))
 }

@@ -29,6 +29,7 @@ export type DeployEntry = Deployable & { readonly executor: Executor }
 const KIND_OF: { readonly [Kind in Declaration['kind']]: Kind } = {
 	worker: 'worker',
 	package: 'package',
+	hetzner: 'hetzner',
 }
 const KINDS = Object.values(KIND_OF)
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
