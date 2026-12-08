@@ -280,6 +280,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			compatibilityDate: '2026-01-15',
 			compatibilityFlags: [],
 			assets: { directory: 'dist', options: {} },
+			cache: undefined,
 			variables: {},
 			databases: [{ binding: 'DB', migrationsDirectory: 'migrations' }],
 			buckets: [],
