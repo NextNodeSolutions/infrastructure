@@ -38,6 +38,7 @@ export function releaseConfig(release: Release): WranglerConfig {
 		compatibility_flags: declaration.compatibilityFlags,
 		...script(release),
 		...assets(release),
+		...cache(release),
 		vars: declaration.variables,
 		d1_databases: databases(release),
 		r2_buckets: release.plan.buckets.map(bucket => ({
@@ -76,6 +77,11 @@ function assets({
 			directory: `${artifact}/${ARTIFACT.assets}`,
 		},
 	}
+}
+
+function cache({ declaration }: Release): WranglerConfig | undefined {
+	if (!declaration.cache) return undefined
+	return { cache: { enabled: declaration.cache.enabled } }
 }
 
 function migratedBindings(release: Release): ReadonlySet<string> {

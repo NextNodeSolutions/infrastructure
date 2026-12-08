@@ -4,6 +4,7 @@ export type Decoder = {
 	readonly record: (parsed: unknown, what: string) => Fields
 	readonly string: (fields: Fields, key: string) => string
 	readonly number: (fields: Fields, key: string) => number
+	readonly boolean: (fields: Fields, key: string) => boolean
 	readonly stringRecord: (
 		parsed: unknown,
 		what: string,
@@ -33,6 +34,7 @@ type Scalars = Pick<
 	| 'record'
 	| 'string'
 	| 'number'
+	| 'boolean'
 	| 'stringRecord'
 	| 'optionalString'
 	| 'oneOf'
@@ -41,6 +43,16 @@ type Scalars = Pick<
 type Lists = Omit<Decoder, keyof Scalars>
 
 const JSON_OBJECT = 'a JSON object'
+
+function booleanOf(invalid: Invalid): Decoder['boolean'] {
+	return (fields, key) => {
+		if (!(key in fields)) throw invalid(`${key} is missing`)
+		const field = fields[key]
+		if (typeof field !== 'boolean')
+			throw invalid(`${key} must be a boolean`)
+		return field
+	}
+}
 
 function scalars(invalid: Invalid, container: string): Scalars {
 	const record = (parsed: unknown, what: string): Fields => {
@@ -70,6 +82,7 @@ function scalars(invalid: Invalid, container: string): Scalars {
 				throw invalid(`${key} must be a number`)
 			return field
 		},
+		boolean: booleanOf(invalid),
 		stringRecord: (parsed, what) => {
 			const fields = record(parsed, what)
 			return Object.fromEntries(

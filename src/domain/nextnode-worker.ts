@@ -3,6 +3,7 @@ import { PRODUCTION } from './declaration.ts'
 import type {
 	Assets,
 	Bucket,
+	Cache,
 	Database,
 	WorkerDeclaration,
 } from './declaration.ts'
@@ -22,6 +23,7 @@ export const WORKER_KEYS = [
 	'compatibility_date',
 	'compatibility_flags',
 	'assets',
+	'cache',
 	'vars',
 	'd1_databases',
 	'r2_buckets',
@@ -62,12 +64,19 @@ export function decodeWorker(
 		.records(fields, 'r2_buckets')
 		.map(entry => decodeBucket(entry, decoding))
 	refuseUnusableBindings(main, [...databases, ...buckets], refuse)
+	const cache = decodeCache(fields, decoding)
+	if (!main && cache) {
+		throw refuse(
+			'a Worker of static assets has no code for [cache] to stand in front of: add main or remove [cache]',
+		)
+	}
 	return {
 		kind: 'worker',
 		main,
 		compatibilityDate,
 		compatibilityFlags: decode.strings(fields, 'compatibility_flags'),
 		assets,
+		cache,
 		variables: decodeVariables(fields, decoding),
 		databases,
 		buckets,
@@ -137,6 +146,13 @@ function decodeAssets(
 		),
 		options: Object.fromEntries(options),
 	}
+}
+
+function decodeCache(fields: Fields, { decode }: Decoding): Cache | undefined {
+	const cache = decode.optionalRecord(fields, 'cache')
+	if (!cache) return undefined
+	decode.onlyKeys(cache, ['enabled'], 'cache')
+	return { enabled: decode.boolean(cache, 'enabled') }
 }
 
 export function decodeBinding(

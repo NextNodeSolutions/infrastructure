@@ -410,6 +410,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					compatibilityDate: '2026-01-15',
 					compatibilityFlags: [],
 					assets: undefined,
+					cache: undefined,
 					variables: {},
 					databases: [],
 					buckets: [{ binding: 'CI_STATE' }],
@@ -566,6 +567,7 @@ describe('artifact paths and wrangler config generation', () => {
 			compatibilityDate: '2026-01-15',
 			compatibilityFlags: ['nodejs_compat'],
 			assets: { directory: 'dist', options: { binding: 'ASSETS' } },
+			cache: undefined,
 			variables: { MODE: 'prod' },
 			databases: [
 				{ binding: 'DB', migrationsDirectory: 'migrations' },

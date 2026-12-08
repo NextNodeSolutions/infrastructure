@@ -5,6 +5,10 @@ export type Assets = {
 	readonly options: Readonly<Record<string, string>>
 }
 
+export type Cache = {
+	readonly enabled: boolean
+}
+
 export type Database = {
 	readonly binding: string
 	readonly migrationsDirectory: string | undefined
@@ -18,6 +22,7 @@ export type WorkerDeclaration = {
 	readonly compatibilityDate: string
 	readonly compatibilityFlags: readonly string[]
 	readonly assets: Assets | undefined
+	readonly cache: Cache | undefined
 	readonly variables: Readonly<Record<string, string>>
 	readonly databases: readonly Database[]
 	readonly buckets: readonly Bucket[]
