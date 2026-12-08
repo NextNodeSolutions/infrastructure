@@ -31,7 +31,7 @@ export type Vps = {
 	readonly challenge: string
 }
 
-type Provision = StackConfiguration & {
+export type Provision = StackConfiguration & {
 	readonly credentials: HetznerCredentials
 	readonly assignment: VpsAssignment
 	readonly hostProgram: string

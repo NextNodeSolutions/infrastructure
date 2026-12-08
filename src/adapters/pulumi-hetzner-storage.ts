@@ -10,18 +10,18 @@ import type * as Pulumi from '@pulumi/pulumi'
 import type { PlatformCredentials } from '../domain/platform.ts'
 import type { NamedResource } from '../domain/resources.ts'
 
-type StorageSdk = {
+export type StorageSdk = {
 	readonly cloudflare: typeof Cloudflare
 	readonly pulumi: typeof Pulumi
 }
-type StoragePlan = {
+export type StoragePlan = {
 	readonly credentials: PlatformCredentials
 	readonly buckets: readonly NamedResource[]
 	readonly bucketImports: Readonly<Record<string, string>>
 	readonly access: readonly BucketAccess[]
 }
 
-type BucketAccess = {
+export type BucketAccess = {
 	readonly purpose: 'application' | 'backups'
 	readonly buckets: readonly NamedResource[]
 	readonly logicalName: string

@@ -78,7 +78,7 @@ function environmentNames(
 	return names
 }
 
-type ServiceDefaults = {
+export type ServiceDefaults = {
 	readonly hostname: string
 	readonly health: string
 	readonly hasR2: boolean

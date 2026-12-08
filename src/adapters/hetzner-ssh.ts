@@ -31,7 +31,7 @@ export type Destination = {
 	readonly directory: string
 }
 
-type Release = {
+export type VpsRelease = {
 	readonly project: string
 	readonly revision: string
 	readonly postgres: RuntimePostgres | undefined
@@ -137,7 +137,7 @@ export async function stageImage(
 
 export async function deployToVps(
 	destination: Destination,
-	release: Release,
+	release: VpsRelease,
 ): Promise<{ readonly status: number; readonly previous: string | null }> {
 	const reply = await invoke(
 		destination,

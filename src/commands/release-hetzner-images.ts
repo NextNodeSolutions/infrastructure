@@ -15,7 +15,7 @@ import type { Fact } from '../domain/deploy-summary.ts'
 import type { HetznerSubject } from '../domain/subject.ts'
 import type { ReleaseContext } from './deploy-job.ts'
 
-type ImageContext = Pick<ReleaseContext, 'event' | 'artifact'> & {
+export type ImageContext = Pick<ReleaseContext, 'event' | 'artifact'> & {
 	readonly token: string
 	readonly destination: Destination
 	readonly project: string

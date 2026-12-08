@@ -27,7 +27,7 @@ import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
 import type { HetznerSubject } from '../domain/subject.ts'
 import type { ReleaseContext } from './deploy-job.ts'
 
-type HetznerContext = ReleaseContext & {
+export type HetznerContext = ReleaseContext & {
 	readonly appVault: RawAppVault
 	readonly token: string
 	readonly refuseStaleRelease: () => Promise<void>

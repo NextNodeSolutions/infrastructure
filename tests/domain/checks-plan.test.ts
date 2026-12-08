@@ -22,7 +22,7 @@ import {
 	decodeCheckEntry,
 	planFor,
 } from '../../src/domain/plan.ts'
-import { Refusal } from '../../src/domain/refusal.ts'
+import { causeOf, Refusal } from '../../src/domain/refusal.ts'
 import {
 	filterArguments,
 	selectAgainstBase,
@@ -81,25 +81,51 @@ describe('decodeManifest and readToolchain', () => {
 		})
 	})
 
-	it('refuses missing or non-pnpm packageManager with an annotation on package.json', () => {
-		const missing = decodeManifest(
-			{ engines: { node: '>=24' } },
-			'package.json',
-		)
-		const wrongManager = decodeManifest(
-			{ packageManager: 'npm@10.0.0', engines: { node: '>=24' } },
-			'package.json',
-		)
-		const unpinned = decodeManifest(
-			{ packageManager: 'pnpm@^10.0.0', engines: { node: '>=24' } },
-			'package.json',
-		)
+	it('refuses missing, non-pnpm, or malformed packageManager with an annotation on package.json', () => {
+		const candidates = [
+			decodeManifest({ engines: { node: '>=24' } }, 'package.json'),
+			...[
+				'npm@10.0.0',
+				'pnpm@^10.0.0',
+				'use pnpm@10.11.0',
+				'pnpm@10.11.0-rc.1',
+				'pnpm@10.11.0+sha512.',
+			].map(packageManager =>
+				decodeManifest(
+					{ packageManager, engines: { node: '>=24.0.0' } },
+					'package.json',
+				),
+			),
+		]
 
-		for (const candidate of [missing, wrongManager, unpinned]) {
+		for (const candidate of candidates) {
 			const thrown = captureRefusal(() => readToolchain(candidate))
 			expect(thrown.file).toBe('package.json')
 			expect(thrown.message).toContain('packageManager')
 		}
+	})
+
+	it('accepts pnpm@x.y.z with optional integrity hash and Node 22+ ranges', () => {
+		const plain = decodeManifest(
+			{ packageManager: 'pnpm@10.11.0', engines: { node: '>=22.0.0' } },
+			'package.json',
+		)
+		expect(readToolchain(plain)).toEqual({
+			pnpmVersion: '10.11.0',
+			nodeMajor: 22,
+		})
+
+		const withIntegrity = decodeManifest(
+			{
+				packageManager: 'pnpm@10.11.12+sha512.abcdef0123456789',
+				engines: { node: '>=24.2.0' },
+			},
+			'package.json',
+		)
+		expect(readToolchain(withIntegrity)).toEqual({
+			pnpmVersion: '10.11.12',
+			nodeMajor: 24,
+		})
 	})
 
 	it('refuses missing, non-numeric, or unsupported (<22) engines.node', () => {
@@ -107,17 +133,24 @@ describe('decodeManifest and readToolchain', () => {
 			{ packageManager: 'pnpm@10.11.0' },
 			'package.json',
 		)
+		const emptyRange = decodeManifest(
+			{ packageManager: 'pnpm@10.11.0', engines: { node: '' } },
+			'package.json',
+		)
 		const nonNumeric = decodeManifest(
 			{ packageManager: 'pnpm@10.11.0', engines: { node: 'lts/*' } },
 			'package.json',
 		)
 		const tooOld = decodeManifest(
-			{ packageManager: 'pnpm@10.11.0', engines: { node: '>=20.11.0' } },
+			{ packageManager: 'pnpm@10.11.0', engines: { node: '>=21.9.0' } },
 			'package.json',
 		)
 
-		expect(() => readToolchain(missing)).toThrow(/engines\.node/)
-		expect(() => readToolchain(nonNumeric)).toThrow(/engines\.node/)
+		for (const candidate of [missing, emptyRange, nonNumeric]) {
+			const thrown = captureRefusal(() => readToolchain(candidate))
+			expect(thrown.file).toBe('package.json')
+			expect(thrown.message).toMatch(/engines\.node/)
+		}
 		expect(() => readToolchain(tooOld)).toThrow(/Node 22 or later/)
 	})
 
@@ -131,22 +164,37 @@ describe('decodeManifest and readToolchain', () => {
 })
 
 describe('checks catalogue, planFor, and decoders', () => {
-	it('filters only known checks and identifies repository-wide root checks', () => {
-		const scripts = [
+	it('filters only known checks and identifies repository-wide root checks across all 7 catalogue entries', () => {
+		const allKnown = [
 			'format',
 			'lint',
+			'format:check',
+			'type-check',
+			'test:unit',
+			'test:integration',
+			'test:e2e',
 			'proof:check',
 			'custom:script',
 			BUILD_SCRIPT,
 		]
-		expect(declaredChecks(scripts).map(check => check.script)).toEqual([
-			'lint',
+		expect(
+			declaredChecks(allKnown).map(({ script, label }) => [
+				script,
+				label,
+			]),
+		).toEqual([
+			['lint', 'Lint'],
+			['format:check', 'Format'],
+			['type-check', 'TypeScript'],
+			['test:unit', 'Unit tests'],
+			['test:integration', 'Integration tests'],
+			['test:e2e', 'End-to-end tests'],
+			['proof:check', 'Proofs'],
+		])
+		expect(repositoryChecks(allKnown).map(check => check.script)).toEqual([
 			'proof:check',
 		])
-		expect(repositoryChecks(scripts).map(check => check.script)).toEqual([
-			'proof:check',
-		])
-		expect(hasBuildScript(scripts)).toBe(true)
+		expect(hasBuildScript(allKnown)).toBe(true)
 		expect(hasBuildScript(['lint'])).toBe(false)
 	})
 
@@ -263,11 +311,11 @@ describe('checks catalogue, planFor, and decoders', () => {
 		expect(auditEntry).toEqual({ kind: 'audit', name: AUDIT_LABEL })
 
 		expect(() => decodeCheckEntry({ name: 'Lint' }, 'CHECK')).toThrow(
-			/kind is missing/,
+			new Error('CHECK: kind is missing'),
 		)
 		expect(() =>
 			decodeCheckEntry({ kind: 'shell', name: 'x' }, 'CHECK'),
-		).toThrow(/kind must be one of/)
+		).toThrow(new Error('CHECK: kind must be one of script, audit'))
 		expect(() =>
 			decodeCheckEntry(
 				{
@@ -278,7 +326,7 @@ describe('checks catalogue, planFor, and decoders', () => {
 				},
 				'CHECK',
 			),
-		).toThrow(/script is missing/)
+		).toThrow(new Error('CHECK: script is missing'))
 
 		expect(
 			decodeBuildPlan(
@@ -288,11 +336,11 @@ describe('checks catalogue, planFor, and decoders', () => {
 		).toEqual({ executor: 'turbo', packages: ['@a/one', '@a/two'] })
 
 		expect(() => decodeBuildPlan({ executor: 'pnpm' }, 'BUILD')).toThrow(
-			/packages must be a list of names/,
+			new Error('BUILD: packages must be a list of names'),
 		)
 		expect(() =>
 			decodeBuildPlan({ executor: 'pnpm', packages: [42] }, 'BUILD'),
-		).toThrow(/packages must list strings/)
+		).toThrow(new Error('BUILD: packages must list strings'))
 	})
 })
 
@@ -425,27 +473,72 @@ describe('commands, selection, outputs, and summary', () => {
 		const pkg = {
 			name: '@nn/web',
 			directory: 'apps/web',
+			scripts: ['lint', 'build'],
+		}
+		const noBuildPkg = {
+			name: '@nn/docs',
+			directory: 'apps/docs',
 			scripts: ['lint'],
 		}
-		const plan = planFor(root, [pkg], 'pnpm')
-		const outputs = outputsFor(
+		const planWithBuild = planFor(root, [pkg, noBuildPkg], 'pnpm')
+		const outputsWithBuild = outputsFor(
 			{ pnpmVersion: '10.11.0', nodeMajor: 24 },
-			plan,
+			planWithBuild,
 		)
-		expect(outputs.node).toBe('24')
-		expect(outputs.build).toBe('')
-		expect(JSON.parse(outputs.checks)).toHaveLength(3)
+		expect(outputsWithBuild.node).toBe('24')
+		expect(JSON.parse(outputsWithBuild.build)).toEqual({
+			executor: 'pnpm',
+			packages: ['@nn/web'],
+		})
+		expect(JSON.parse(outputsWithBuild.checks)).toHaveLength(4)
+
+		const planWithoutBuild = planFor(root, [noBuildPkg], 'pnpm')
+		expect(
+			outputsFor(
+				{ pnpmVersion: '10.11.0', nodeMajor: 24 },
+				planWithoutBuild,
+			).build,
+		).toBe('')
 
 		const summary = renderSummary({
 			selection: selectAgainstBase('origin/main', false),
 			executor: 'pnpm',
 			root,
-			packages: [pkg],
+			packages: [pkg, noBuildPkg],
 			programRevision: 'deadbeef',
 		})
+		expect(summary).toContain('| `@nn/web` | `apps/web` | lint, build |')
+		expect(summary).toContain('| `@nn/docs` | `apps/docs` | lint |')
 		expect(summary).toContain(
 			'Once for the whole repository: Proofs, Security audit.',
 		)
 		expect(summary).toContain('`deadbeef`')
+
+		const singleSummary = renderSummary({
+			selection: SINGLE_PACKAGE,
+			executor: 'single',
+			root: {
+				name: 'single-app',
+				directory: '.',
+				scripts: ['lint', 'proof:check'],
+			},
+			packages: [
+				{
+					name: 'single-app',
+					directory: '.',
+					scripts: ['lint', 'proof:check'],
+				},
+			],
+			programRevision: 'deadbeef',
+		})
+		expect(singleSummary).toContain(
+			'Once for the whole repository: Security audit.',
+		)
+	})
+
+	it('extracts error messages from Error instances and stringifies other thrown values', () => {
+		expect(causeOf(new Error('manifest missing'))).toBe('manifest missing')
+		expect(causeOf('plain failure')).toBe('plain failure')
+		expect(causeOf(404)).toBe('404')
 	})
 })

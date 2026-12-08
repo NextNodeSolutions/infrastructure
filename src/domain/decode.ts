@@ -28,7 +28,7 @@ export type Decoder = {
 	) => void
 }
 
-type Invalid = (message: string) => Error
+export type Invalid = (message: string) => Error
 type Scalars = Pick<
 	Decoder,
 	| 'record'

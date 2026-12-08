@@ -38,7 +38,7 @@ function decodeTailnet(fields: Fields): {
 	}
 }
 
-export function decodeTailnetStatus(printed: string): TailnetStatus {
+function decodeTailnetStatus(printed: string): TailnetStatus {
 	let parsed: unknown
 	try {
 		parsed = JSON.parse(printed)

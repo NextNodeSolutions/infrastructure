@@ -1,4 +1,4 @@
-type Row = readonly string[]
+export type Row = readonly string[]
 
 function rowOf(cells: Row): string {
 	return `| ${cells.join(' | ')} |`

@@ -23,17 +23,16 @@ import type { Zone } from '../domain/hostname.ts'
 import type { RetainedStores } from '../domain/resources.ts'
 import type { HetznerSubject, Subject } from '../domain/subject.ts'
 
-type Network = {
+export type Claims = {
 	readonly routes: readonly HetznerRoute[]
 	readonly publicBuckets: readonly PublicBucket[]
-}
-
-type Claims = Network & {
 	readonly owner: string
 	readonly backend: StateBackend
 	readonly retained: RetainedStores
 	readonly existingRoutes: ReadonlyMap<string, string>
 }
+
+type Network = Pick<Claims, 'routes' | 'publicBuckets'>
 
 async function networkOf(
 	account: Account,

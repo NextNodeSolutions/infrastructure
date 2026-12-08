@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
 	ARTIFACT,
 	bundleEntry,
+	imageArchive,
 	migrationsOf,
 } from '../../src/domain/artifact.ts'
 import { decoder } from '../../src/domain/decode.ts'
@@ -52,14 +53,44 @@ describe('directory and decode primitives', () => {
 		expect(() => decode.string({ name: 1 }, 'name')).toThrow(
 			/name must be a string/,
 		)
+		expect(decode.number({ port: 8080 }, 'port')).toBe(8080)
+		expect(() => decode.number({}, 'port')).toThrow(/port is missing/)
+		expect(() => decode.number({ port: '8080' }, 'port')).toThrow(
+			/port must be a number/,
+		)
+		expect(decode.boolean({ enabled: true }, 'enabled')).toBe(true)
+		expect(decode.boolean({ enabled: false }, 'enabled')).toBe(false)
+		expect(() => decode.boolean({}, 'enabled')).toThrow(
+			/enabled is missing/,
+		)
+		expect(() => decode.boolean({ enabled: 'true' }, 'enabled')).toThrow(
+			/enabled must be a boolean/,
+		)
 		expect(decode.optionalString({}, 'opt')).toBeUndefined()
 		expect(() => decode.optionalString({ opt: true }, 'opt')).toThrow(
 			/opt must be a string/,
 		)
 		expect(decode.strings({}, 'flags')).toEqual([])
+		expect(() => decode.strings({ flags: 'not-a-list' }, 'flags')).toThrow(
+			/flags must be a list/,
+		)
 		expect(() => decode.strings({ flags: [1] }, 'flags')).toThrow(
 			/flags must list strings/,
 		)
+		expect(decode.recordList([{ id: '1' }], 'items')).toEqual([{ id: '1' }])
+		expect(() => decode.recordList('nope', 'items')).toThrow(
+			/items must be a list/,
+		)
+		expect(() => decode.recordList([null], 'items')).toThrow(
+			/an entry of items must be a JSON object/,
+		)
+		expect(decode.records({}, 'entries')).toEqual([])
+		expect(decode.records({ entries: [{ a: 1 }] }, 'entries')).toEqual([
+			{ a: 1 },
+		])
+		expect(() =>
+			decode.records({ entries: 'not-a-list' }, 'entries'),
+		).toThrow(/entries must be a list/)
 		expect(decode.keysOf({}, 'scripts')).toEqual([])
 		expect(
 			decode.keysOf({ scripts: { lint: 'oxlint' } }, 'scripts'),
@@ -91,6 +122,7 @@ describe('decodeNextnodeToml', () => {
 					binding: 'ASSETS',
 					not_found_handling: 'single-page-application',
 				},
+				cache: { enabled: true },
 				vars: { PUBLIC_ENV: 'prod' },
 				d1_databases: [
 					{ binding: 'DB', migrations_dir: 'drizzle/migrations' },
@@ -114,6 +146,7 @@ describe('decodeNextnodeToml', () => {
 					not_found_handling: 'single-page-application',
 				},
 			},
+			cache: { enabled: true },
 			variables: { PUBLIC_ENV: 'prod' },
 			databases: [
 				{ binding: 'DB', migrationsDirectory: 'drizzle/migrations' },
@@ -129,15 +162,47 @@ describe('decodeNextnodeToml', () => {
 			{
 				compatibility_date: '2026-01-15',
 				assets: { directory: 'dist' },
+				environments: {},
+				deploy: {},
 			},
 			'nextnode.toml',
 		)
 		expect(staticWorker).toMatchObject({
 			kind: 'worker',
 			main: undefined,
+			cache: undefined,
+			domain: undefined,
 			healthPath: '/',
 			databases: [],
 			buckets: [],
+		})
+
+		const cacheDisabledWorker = decodeNextnodeToml(
+			{
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
+				cache: { enabled: false },
+			},
+			'nextnode.toml',
+		)
+		expect(cacheDisabledWorker).toMatchObject({
+			kind: 'worker',
+			cache: { enabled: false },
+		})
+
+		const singleCharDomainAndBinding = decodeNextnodeToml(
+			{
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
+				r2_buckets: [{ binding: 'A' }],
+				environments: { production: { domain: 'a.nextnode.com' } },
+			},
+			'nextnode.toml',
+		)
+		expect(singleCharDomainAndBinding).toMatchObject({
+			kind: 'worker',
+			domain: 'a.nextnode.com',
+			buckets: [{ binding: 'A' }],
 		})
 
 		const pkg = decodeNextnodeToml(
@@ -159,6 +224,9 @@ describe('decodeNextnodeToml', () => {
 		).toThrow(Refusal)
 
 		for (const forbidden of [
+			{ package: { access: 'public', registry: 'https://evil.example' } },
+			{ package: 'not-a-table' },
+			{ hetzner: 'not-a-table' },
 			{
 				name: 'hijack',
 				main: 'src/index.ts',
@@ -177,6 +245,38 @@ describe('decodeNextnodeToml', () => {
 			{
 				main: 'src/index.ts',
 				compatibility_date: '2026-01-15',
+				assets: { directory: 'dist', extra: 'nope' },
+			},
+			{
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
+				cache: { enabled: true, ttl: 60 },
+			},
+			{
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
+				cache: { enabled: 'true' },
+			},
+			{
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
+				cache: {},
+			},
+			{
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
+				environments: {
+					production: { domain: 'app.nextnode.fr', extra: 'nope' },
+				},
+			},
+			{
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
+				deploy: { health: '/healthz', extra: 'nope' },
+			},
+			{
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
 				d1_databases: [{ binding: 'DB', database_id: 'other-id' }],
 			},
 			{
@@ -188,6 +288,21 @@ describe('decodeNextnodeToml', () => {
 			expect(() =>
 				decodeNextnodeToml(forbidden, 'nextnode.toml'),
 			).toThrow(Refusal)
+		}
+	})
+
+	it('refuses [cache] on a static-assets-only Worker whether enabled is true or false', () => {
+		for (const enabled of [true, false]) {
+			expect(() =>
+				decodeNextnodeToml(
+					{
+						compatibility_date: '2026-01-15',
+						assets: { directory: 'dist' },
+						cache: { enabled },
+					},
+					'nextnode.toml',
+				),
+			).toThrow(/no code for \[cache\]/)
 		}
 	})
 
@@ -213,12 +328,14 @@ describe('decodeNextnodeToml', () => {
 			).toThrow(/inside the file's directory/)
 		}
 
-		expect(() =>
-			decodeNextnodeToml(
-				{ main: 'src/index.ts', compatibility_date: '2026/01/15' },
-				'nextnode.toml',
-			),
-		).toThrow(/YYYY-MM-DD/)
+		for (const badDate of ['2026/01/15', 'x2026-01-15', '2026-01-15x']) {
+			expect(() =>
+				decodeNextnodeToml(
+					{ main: 'src/index.ts', compatibility_date: badDate },
+					'nextnode.toml',
+				),
+			).toThrow(/YYYY-MM-DD/)
+		}
 
 		expect(() =>
 			decodeNextnodeToml(
@@ -256,16 +373,25 @@ describe('decodeNextnodeToml', () => {
 			).toThrow(/binding/)
 		}
 
-		expect(() =>
-			decodeNextnodeToml(
-				{
-					main: 'src/index.ts',
-					compatibility_date: '2026-01-15',
-					environments: { production: { domain: 'App.Nextnode.fr' } },
-				},
-				'nextnode.toml',
-			),
-		).toThrow(/hostname in lowercase/)
+		for (const badDomain of [
+			'App.Nextnode.fr',
+			'app.nextnode.fr/path',
+			`${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(60)}.${'e'.repeat(15)}.fr`,
+			`${'a'.repeat(64)}.nextnode.fr`,
+			'app.nextnode.a',
+			'-app.nextnode.fr',
+		]) {
+			expect(() =>
+				decodeNextnodeToml(
+					{
+						main: 'src/index.ts',
+						compatibility_date: '2026-01-15',
+						environments: { production: { domain: badDomain } },
+					},
+					'nextnode.toml',
+				),
+			).toThrow(/hostname in lowercase/)
+		}
 
 		expect(() =>
 			decodeNextnodeToml(
@@ -298,6 +424,18 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 			'worker',
 		)
 		expect(root.name).toBe('demo-app')
+		expect(
+			deployableFor(
+				{ repository: 'a', directory: '.', package: '' },
+				'worker',
+			).name,
+		).toBe('a')
+		expect(
+			deployableFor(
+				{ repository: 'a'.repeat(63), directory: '.', package: '' },
+				'worker',
+			).name,
+		).toBe('a'.repeat(63))
 
 		const webA = deployableFor(
 			{ repository: 'suite', directory: 'apps/a', package: '@a/web' },
@@ -307,8 +445,21 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 			{ repository: 'suite', directory: 'apps/b', package: '@b/web' },
 			'worker',
 		)
+		const api = deployableFor(
+			{ repository: 'suite', directory: 'apps/api', package: '@a/api' },
+			'hetzner',
+		)
 		expect(webA.name).toBe('suite-web')
+		expect(() => refuseSharedNames([webA, api])).not.toThrow()
 		expect(() => refuseSharedNames([webA, webB])).toThrow(Refusal)
+
+		// Scope stripping applies only to a leading @scope/, not an embedded @.
+		expect(() =>
+			deployableFor(
+				{ repository: 'suite', directory: 'apps/x', package: 'x@a/y' },
+				'worker',
+			),
+		).toThrow(/63 at most/)
 
 		expect(() =>
 			deployableFor(
@@ -333,7 +484,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				{
 					name: 'suite-web',
 					kind: 'worker',
-					directory: 'apps/web',
+					directory: 'packages/apps/web',
 					package: '@nn/web',
 					executor: 'pnpm',
 				},
@@ -342,23 +493,58 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 		).toEqual({
 			name: 'suite-web',
 			kind: 'worker',
-			directory: 'apps/web',
+			directory: 'packages/apps/web',
 			package: '@nn/web',
 			executor: 'pnpm',
 		})
 
-		expect(() =>
+		expect(
 			decodeDeployEntry(
 				{
-					name: 'suite-web',
-					kind: 'worker',
-					directory: '../escape',
-					package: '@nn/web',
-					executor: 'pnpm',
+					name: 'suite-api',
+					kind: 'hetzner',
+					directory: '.',
+					package: '',
+					executor: 'single',
 				},
 				'DEPLOY',
 			),
-		).toThrow(/path inside the repository/)
+		).toEqual({
+			name: 'suite-api',
+			kind: 'hetzner',
+			directory: '.',
+			package: '',
+			executor: 'single',
+		})
+
+		for (const badDirectory of [
+			'',
+			'../escape',
+			'apps/../escape',
+			'/apps/web',
+			'apps/web/',
+			'apps/my web',
+		]) {
+			expect(() =>
+				decodeDeployEntry(
+					{
+						name: 'suite-web',
+						kind: 'worker',
+						directory: badDirectory,
+						package: '@nn/web',
+						executor: 'pnpm',
+					},
+					'DEPLOY',
+				),
+			).toThrow(
+				new Error(
+					'DEPLOY: directory must be a path inside the repository',
+				),
+			)
+		}
+		expect(() => decodeDeployEntry('not-an-object', 'DEPLOY')).toThrow(
+			new Error('DEPLOY: DEPLOY must be a JSON object'),
+		)
 	})
 
 	it('decodes worker and package subjects and enforces resource naming and state bucket isolation', () => {
@@ -376,6 +562,20 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 		expect(workerSubject.resources).toEqual({
 			databases: [{ binding: 'APP_DB', name: 'landing-web-app-db' }],
 			buckets: [{ binding: 'MEDIA', name: 'landing-web-media' }],
+		})
+
+		const unnamedRoot = subjectOf('demo', '.', {
+			manifest: {},
+			toml: {
+				main: 'src/index.ts',
+				compatibility_date: '2026-01-15',
+			},
+		})
+		expect(unnamedRoot.deployable).toEqual({
+			name: 'demo',
+			kind: 'worker',
+			directory: '.',
+			package: '',
 		})
 
 		const pkgSubject = subjectOf('toolkit', 'packages/logger', {
@@ -419,6 +619,80 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				},
 			),
 		).toThrow(new RegExp(STATE_BUCKET))
+
+		// Derived resource names allow up to 63 characters and refuse 64+.
+		const maxBound = resourcePlan(
+			{
+				name: 'a'.repeat(50),
+				kind: 'worker',
+				directory: '.',
+				package: 'app',
+			},
+			{
+				kind: 'worker',
+				main: 'src/index.ts',
+				compatibilityDate: '2026-01-15',
+				compatibilityFlags: [],
+				assets: undefined,
+				cache: undefined,
+				variables: {},
+				databases: [],
+				buckets: [{ binding: 'B'.repeat(12) }],
+				domain: undefined,
+				healthPath: '/',
+			},
+		)
+		expect(maxBound.buckets[0]?.name.length).toBe(63)
+		expect(hasResources(maxBound)).toBe(true)
+
+		expect(() =>
+			resourcePlan(
+				{
+					name: 'a'.repeat(50),
+					kind: 'worker',
+					directory: '.',
+					package: 'app',
+				},
+				{
+					kind: 'worker',
+					main: 'src/index.ts',
+					compatibilityDate: '2026-01-15',
+					compatibilityFlags: [],
+					assets: undefined,
+					cache: undefined,
+					variables: {},
+					databases: [],
+					buckets: [{ binding: 'B'.repeat(13) }],
+					domain: undefined,
+					healthPath: '/',
+				},
+			),
+		).toThrow(/longer than 63 characters/)
+
+		// A Worker may use PG_BACKUPS as a normal R2 binding (only Hetzner+Postgres reserves it).
+		expect(
+			resourcePlan(
+				{
+					name: 'demo',
+					kind: 'worker',
+					directory: '.',
+					package: 'demo',
+				},
+				{
+					kind: 'worker',
+					main: 'src/index.ts',
+					compatibilityDate: '2026-01-15',
+					compatibilityFlags: [],
+					assets: undefined,
+					cache: undefined,
+					variables: {},
+					databases: [],
+					buckets: [{ binding: 'PG_BACKUPS' }],
+					domain: undefined,
+					healthPath: '/',
+				},
+			).buckets,
+		).toEqual([{ binding: 'PG_BACKUPS', name: 'demo-pg-backups' }])
 	})
 
 	it('computes persisted ownership reservations and enforces Worker handover tags', () => {
@@ -557,9 +831,11 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 })
 
 describe('artifact paths and wrangler config generation', () => {
-	it('computes bundle and migration artifact paths and generates bundling and release configs', () => {
+	it('computes bundle, migration, and image archive artifact paths and generates bundling and release configs', () => {
 		expect(bundleEntry('src/server/entry.ts')).toBe('entry.js')
+		expect(bundleEntry('src/my.worker.mts')).toBe('my.worker.js')
 		expect(migrationsOf('DB')).toBe(`${ARTIFACT.migrations}/DB`)
+		expect(imageArchive('api')).toBe(`${ARTIFACT.images}/api.tar`)
 
 		const declaration = {
 			kind: 'worker' as const,
@@ -567,7 +843,7 @@ describe('artifact paths and wrangler config generation', () => {
 			compatibilityDate: '2026-01-15',
 			compatibilityFlags: ['nodejs_compat'],
 			assets: { directory: 'dist', options: { binding: 'ASSETS' } },
-			cache: undefined,
+			cache: { enabled: true },
 			variables: { MODE: 'prod' },
 			databases: [
 				{ binding: 'DB', migrationsDirectory: 'migrations' },
@@ -607,6 +883,7 @@ describe('artifact paths and wrangler config generation', () => {
 			no_bundle: true,
 			find_additional_modules: true,
 			assets: { binding: 'ASSETS', directory: '/tmp/artifact/assets' },
+			cache: { enabled: true },
 			vars: { MODE: 'prod' },
 			d1_databases: [
 				{
@@ -627,6 +904,35 @@ describe('artifact paths and wrangler config generation', () => {
 			preview_urls: false,
 			observability: { enabled: true },
 		})
+
+		// Cache omitted leaves `cache` absent; cache disabled emits `{ enabled: false }`.
+		const withoutCache = releaseConfig({
+			...release,
+			declaration: { ...declaration, cache: undefined },
+		})
+		expect('cache' in withoutCache).toBe(false)
+		expect(
+			releaseConfig({
+				...release,
+				declaration: { ...declaration, cache: { enabled: false } },
+			}),
+		).toMatchObject({ cache: { enabled: false } })
+
+		// Static-assets-only worker omits main/no_bundle/find_additional_modules.
+		const staticOnly = releaseConfig({
+			...release,
+			declaration: {
+				...declaration,
+				main: undefined,
+				cache: undefined,
+				databases: [],
+				buckets: [],
+			},
+			plan: NO_RESOURCES,
+			provisioned: {},
+		})
+		expect('main' in staticOnly).toBe(false)
+		expect('no_bundle' in staticOnly).toBe(false)
 
 		expect(migratedDatabases(release)).toEqual(['app-db'])
 

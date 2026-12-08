@@ -12,7 +12,7 @@ import { pinnedArchive } from './pulumi-cli.ts'
 
 import type { ToolEnvironment } from './environment.ts'
 
-type Registry = {
+export type Registry = {
 	readonly directory: string
 	readonly environment: ToolEnvironment
 }

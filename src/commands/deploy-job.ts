@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 
+import { refuseAnythingButFiles } from '../adapters/artifact-files.ts'
 import {
 	jsonVariable,
 	optionalVariable,
@@ -8,16 +9,24 @@ import {
 import { fileHasLine } from '../adapters/files.ts'
 import { branchTip } from '../adapters/github-api.ts'
 import { writeSummary } from '../adapters/github.ts'
+import { installDependencies } from '../adapters/program-install.ts'
+import { programRoot } from '../adapters/relocation.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderFailure } from '../domain/deploy-summary.ts'
 import { decodeDeployEntry } from '../domain/deployable.ts'
+import { refuseUnlessStanding } from '../domain/occasion.ts'
 import { DEPLOY_WORKFLOW_PATH, NPM_WORKFLOW } from '../domain/platform.ts'
+
+import { committedSubject } from './release-subject.ts'
 
 import type { GitHub } from '../adapters/github-api.ts'
 import type { RunIdentity } from '../adapters/run-identity.ts'
+import type { Declaration } from '../domain/declaration.ts'
+import type { InstallProfile } from '../domain/deploy-commands.ts'
 import type { DeployEntry } from '../domain/deployable.ts'
 import type { PullRequestEvent } from '../domain/occasion.ts'
 import type { RawVaultConfig } from '../domain/platform.ts'
+import type { Subject } from '../domain/subject.ts'
 
 const DEPLOYABLE = 'DEPLOYABLE'
 const ARTIFACT_DIRECTORY = 'ARTIFACT'
@@ -30,9 +39,17 @@ export type ReleaseContext = {
 	readonly vault: RawVaultConfig
 }
 
-export type ReleaseTarget = {
+export type DeployTarget = {
 	readonly name: string
 	readonly commit: string
+}
+
+export type PreparedRelease = {
+	readonly root: string
+	readonly target: DeployTarget
+	readonly subject: Subject
+	readonly artifact: string
+	readonly refuseStaleRelease: () => Promise<void>
 }
 
 export function hasNpmCaller(project: string): boolean {
@@ -61,9 +78,9 @@ export function artifactDirectory(workspace: string): string {
 	return join(workspace, requiredVariable(ARTIFACT_DIRECTORY))
 }
 
-export async function refuseStale(
+async function refuseStale(
 	api: GitHub,
-	{ name, commit }: ReleaseTarget,
+	{ name, commit }: DeployTarget,
 	branch: string,
 ): Promise<void> {
 	const { commit: current } = await branchTip(api, branch)
@@ -71,4 +88,26 @@ export async function refuseStale(
 	const cause = `${name}: this run holds ${short(commit)}, but ${branch} now holds ${short(current)}. Run the latest deployment instead; this run releases nothing`
 	writeSummary(renderFailure('release', name, cause))
 	throw new Error(cause)
+}
+
+// Callers scrub or take OIDC and vault variables before calling this shared preamble so
+// no credential stays in process.env when dependencies are installed.
+export async function prepareRelease(
+	api: GitHub,
+	event: PullRequestEvent,
+	workspace: string,
+	profileFor: (kind: Declaration['kind']) => InstallProfile,
+): Promise<PreparedRelease> {
+	refuseUnlessStanding(event)
+	const requested = requestedDeployable()
+	const root = programRoot()
+	const target = { name: requested.name, commit: event.headSha }
+	const refuseStaleRelease = (): Promise<void> =>
+		refuseStale(api, target, event.defaultBranch)
+	await refuseStaleRelease()
+	await installDependencies(root, profileFor(requested.kind))
+	const subject = await committedSubject(api, event, requested)
+	const artifact = artifactDirectory(workspace)
+	refuseAnythingButFiles(artifact)
+	return { root, target, subject, artifact, refuseStaleRelease }
 }
