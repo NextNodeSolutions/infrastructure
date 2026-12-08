@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+	applyMigrations,
+	buildImage,
+	bundle,
 	deployableBuild,
 	installProfileOf,
+	pack,
 	programInstall,
 	publish,
 	scopeRegistry,
+	upload,
 } from '../../src/domain/deploy-commands.ts'
 import {
 	deployOutputs,
@@ -24,6 +29,7 @@ import {
 	renderJobFailure,
 	renderProposal,
 	renderRelease,
+	renderReleased,
 	renderStandingOutcome,
 	stagedWorker,
 } from '../../src/domain/deploy-summary.ts'
@@ -37,13 +43,18 @@ import {
 } from '../../src/domain/occasion.ts'
 import {
 	decodeVaultConfig,
+	isTailnetPeer,
 	refuseUntrustedTailnetHost,
+	tailnetSuffix,
 	VAULT_DEFAULTS,
 } from '../../src/domain/platform.ts'
 import { PULUMI_CLI, unpackPulumi } from '../../src/domain/pulumi-cli.ts'
 import { releaseFailure } from '../../src/domain/release-failure.ts'
 import {
 	FIRST_ATTACHMENT_HEALTH_BUDGET_MS,
+	formatDistributionPlain,
+	formatRevision,
+	formatRevisionPlain,
 	HEALTH_BUDGET_MS,
 	healthBudgetMs,
 	rollbackMessage,
@@ -187,11 +198,32 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 		).toBe(false)
 	})
 
-	it('selects install profiles and builds publish/build commands safely', () => {
+	it('selects install profiles and builds publish/build/docker/wrangler commands safely', () => {
+		expect(installProfileOf('worker', 'build')).toBe('deploying')
 		expect(installProfileOf('worker', 'release')).toBe('deploying')
+		expect(installProfileOf('package', 'build')).toBe('plain')
 		expect(installProfileOf('package', 'release')).toBe('plain')
-		expect(programInstall('plain').args).toContain('--no-optional')
-		expect(programInstall('deploying').args).not.toContain('--no-optional')
+		expect(installProfileOf('hetzner', 'build')).toBe('plain')
+		expect(installProfileOf('hetzner', 'release')).toBe('deploying')
+		expect(programInstall('plain')).toEqual({
+			program: 'pnpm',
+			args: [
+				'install',
+				'--frozen-lockfile',
+				'--prod',
+				'--ignore-scripts',
+				'--no-optional',
+			],
+		})
+		expect(programInstall('deploying')).toEqual({
+			program: 'pnpm',
+			args: [
+				'install',
+				'--frozen-lockfile',
+				'--prod',
+				'--ignore-scripts',
+			],
+		})
 
 		expect(
 			deployableBuild({ ...deployable, executor: 'single' }, ['lint']),
@@ -199,6 +231,86 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 		expect(
 			deployableBuild({ ...deployable, executor: 'single' }, ['build']),
 		).toEqual([{ program: 'pnpm', args: ['run', 'build'] }])
+		// Workspace packages without their own build script still invoke workspace build so
+		// upstream workspace dependencies are built before bundling or packing.
+		expect(
+			deployableBuild({ ...deployable, executor: 'pnpm' }, ['lint']),
+		).toEqual([
+			{
+				program: 'pnpm',
+				args: [
+					'-r',
+					'--if-present',
+					'--filter=@nn/web...',
+					'run',
+					'build',
+				],
+			},
+		])
+		expect(
+			deployableBuild({ ...deployable, executor: 'turbo' }, ['lint']),
+		).toEqual([
+			{
+				program: 'pnpm',
+				args: ['exec', 'turbo', 'run', 'build', '--filter=@nn/web'],
+			},
+		])
+
+		expect(
+			buildImage('apps/api', 'apps/api/Dockerfile', '/tmp/api.tar'),
+		).toEqual({
+			program: 'docker',
+			args: [
+				'buildx',
+				'build',
+				'--platform=linux/amd64',
+				'--output',
+				'type=docker,dest=/tmp/api.tar',
+				'--file',
+				'apps/api/Dockerfile',
+				'--',
+				'apps/api',
+			],
+		})
+		expect(pack('/tmp/pkg')).toEqual({
+			program: 'pnpm',
+			args: ['pack', '--pack-destination', '/tmp/pkg'],
+		})
+		expect(bundle('/bin/wrangler', '/tmp/w.json', '/tmp/out')).toEqual({
+			program: '/bin/wrangler',
+			args: [
+				'deploy',
+				'--dry-run',
+				'--config',
+				'/tmp/w.json',
+				'--outdir',
+				'/tmp/out',
+			],
+		})
+		expect(
+			applyMigrations('/bin/wrangler', '/tmp/w.json', 'demo-db'),
+		).toEqual({
+			program: '/bin/wrangler',
+			args: [
+				'd1',
+				'migrations',
+				'apply',
+				'demo-db',
+				'--remote',
+				'--config',
+				'/tmp/w.json',
+			],
+		})
+		expect(upload('/bin/wrangler', '/tmp/w.json', 'release abc')).toEqual({
+			program: '/bin/wrangler',
+			args: [
+				'deploy',
+				'--config',
+				'/tmp/w.json',
+				'--message',
+				'release abc',
+			],
+		})
 
 		expect(scopeRegistry('unscoped', 'https://registry.npmjs.org')).toEqual(
 			[],
@@ -207,7 +319,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			scopeRegistry('@nextnode/logger', 'https://registry.npmjs.org'),
 		).toEqual(['--@nextnode:registry=https://registry.npmjs.org'])
 
-		const cmd = publish('/tmp/pkg.tgz', {
+		const withProvenance = publish('/tmp/pkg.tgz', {
 			name: '@nextnode/logger',
 			access: 'public',
 			tag: 'latest',
@@ -215,20 +327,60 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			configuration: '/tmp/.npmrc',
 			provenance: '/tmp/provenance.json',
 		})
-		expect(cmd.program).toBe('npm')
-		expect(cmd.args).toContain('--ignore-scripts')
-		expect(cmd.args).toContain(
-			'--@nextnode:registry=https://registry.npmjs.org',
-		)
-		expect(cmd.args).toContain('--provenance-file')
-		expect(cmd.args).toContain('/tmp/provenance.json')
+		expect(withProvenance).toEqual({
+			program: 'npm',
+			args: [
+				'publish',
+				'/tmp/pkg.tgz',
+				'--access',
+				'public',
+				'--tag',
+				'latest',
+				'--ignore-scripts',
+				'--userconfig',
+				'/tmp/.npmrc',
+				'--registry=https://registry.npmjs.org',
+				'--@nextnode:registry=https://registry.npmjs.org',
+				'--provenance-file',
+				'/tmp/provenance.json',
+			],
+		})
+
+		const withoutProvenance = publish('/tmp/pkg.tgz', {
+			name: 'unscoped',
+			access: 'public',
+			tag: 'latest',
+			registry: 'https://registry.npmjs.org',
+			configuration: '/tmp/.npmrc',
+			provenance: undefined,
+		})
+		expect(withoutProvenance).toEqual({
+			program: 'npm',
+			args: [
+				'publish',
+				'/tmp/pkg.tgz',
+				'--access',
+				'public',
+				'--tag',
+				'latest',
+				'--ignore-scripts',
+				'--userconfig',
+				'/tmp/.npmrc',
+				'--registry=https://registry.npmjs.org',
+			],
+		})
 	})
 
 	it('formats outputs, tables, standing outcomes, and job summaries', () => {
 		expect(NOTHING_TO_DEPLOY).toEqual({ node: '', builds: '[]' })
 		expect(planOutputs('missing')).toEqual({ anchor: 'true' })
 		expect(planOutputs('open')).toEqual({ anchor: '' })
+		expect(planOutputs('not looked for')).toEqual({ anchor: '' })
 		expect(verifyOutputs('/tmp/prog', 'worker')).toEqual({
+			program: '/tmp/prog',
+			vault: 'true',
+		})
+		expect(verifyOutputs('/tmp/prog', 'hetzner')).toEqual({
 			program: '/tmp/prog',
 			vault: 'true',
 		})
@@ -264,17 +416,44 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 		)
 		expect(renderStandingOutcome('open', 'main')).toContain('nothing to do')
 
+		const skippedDeployable = {
+			name: 'demo-api',
+			kind: 'hetzner' as const,
+			directory: 'apps/api',
+			package: '@nn/api',
+		}
 		const plan = {
 			commit: 'abcdef1234567',
-			rows: [{ deployable, verdict: NEVER_DEPLOYED }],
+			rows: [
+				{ deployable, verdict: NEVER_DEPLOYED },
+				{
+					deployable: skippedDeployable,
+					verdict: {
+						deploys: false,
+						reason: 'unchanged since 1111111',
+					},
+				},
+			],
 			programRevision: '9988776',
 		}
-		expect(renderProposal(plan, 'missing')).toContain(
-			'standing pull request is missing',
+		const proposal = renderProposal(plan, 'missing')
+		expect(proposal).toContain('standing pull request is missing')
+		expect(proposal).toContain(
+			'| `demo-web` | worker | `apps/web` | yes | never deployed |',
+		)
+		expect(proposal).toContain(
+			'| `demo-api` | hetzner | `apps/api` | no | unchanged since 1111111 |',
 		)
 		expect(renderRelease(plan)).toContain('Deploying `abcdef1`')
+		expect(
+			renderReleased({
+				name: 'demo-web',
+				url: 'https://demo.nextnode.fr',
+				facts: [['Address', 'https://demo.nextnode.fr']],
+			}),
+		).toContain('### Deployed `demo-web`')
 
-		const facts = stagedWorker({
+		const fullFacts = stagedWorker({
 			kind: 'worker',
 			main: 'src/index.ts',
 			compatibilityDate: '2026-01-15',
@@ -282,15 +461,61 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			assets: { directory: 'dist', options: {} },
 			cache: undefined,
 			variables: {},
-			databases: [{ binding: 'DB', migrationsDirectory: 'migrations' }],
+			databases: [
+				{ binding: 'DB', migrationsDirectory: 'migrations' },
+				{ binding: 'CACHE', migrationsDirectory: undefined },
+			],
 			buckets: [],
 			domain: undefined,
 			healthPath: '/',
 		})
-		expect(renderBuilt('demo-web', facts)).toContain('Migrations of `DB`')
+		expect(fullFacts).toEqual([
+			['Code', '`src/index.ts` bundled by Wrangler'],
+			['Assets', '`dist`'],
+			['Migrations of `DB`', '`migrations`'],
+		])
+		expect(renderBuilt('demo-web', fullFacts)).toContain(
+			'Migrations of `DB`',
+		)
+
+		const staticOnlyFacts = stagedWorker({
+			kind: 'worker',
+			main: undefined,
+			compatibilityDate: '2026-01-15',
+			compatibilityFlags: [],
+			assets: { directory: 'dist', options: {} },
+			cache: undefined,
+			variables: {},
+			databases: [],
+			buckets: [],
+			domain: undefined,
+			healthPath: '/',
+		})
+		expect(staticOnlyFacts).toEqual([['Assets', '`dist`']])
+
+		const codeOnlyFacts = stagedWorker({
+			kind: 'worker',
+			main: 'src/index.ts',
+			compatibilityDate: '2026-01-15',
+			compatibilityFlags: [],
+			assets: undefined,
+			cache: undefined,
+			variables: {},
+			databases: [],
+			buckets: [],
+			domain: undefined,
+			healthPath: '/',
+		})
+		expect(codeOnlyFacts).toEqual([
+			['Code', '`src/index.ts` bundled by Wrangler'],
+		])
+
 		expect(
 			renderJobFailure('build', 'demo-web', new Error('boom')),
 		).toContain('was not built')
+		expect(renderJobFailure('release', 'demo-web', 'raw error')).toContain(
+			'raw error',
+		)
 	})
 })
 
@@ -315,7 +540,7 @@ describe('release policy and rollback failure reporting', () => {
 		lastAnswer: 'HTTP 503',
 	}
 
-	it('evaluates health budgets, order-independent traffic distributions, and capped rollback messages', () => {
+	it('evaluates health budgets, order-independent traffic distributions, revision formatting, and capped rollback messages', () => {
 		expect(healthBudgetMs(false)).toBe(HEALTH_BUDGET_MS)
 		expect(healthBudgetMs(true)).toBe(FIRST_ATTACHMENT_HEALTH_BUDGET_MS)
 		expect(
@@ -329,7 +554,43 @@ describe('release policy and rollback failure reporting', () => {
 		).toBe(true)
 		expect(
 			sameDistribution(
+				[
+					{ version: 'v1', percentage: 60 },
+					{ version: 'v1', percentage: 40 },
+				],
+				[
+					{ version: 'v1', percentage: 40 },
+					{ version: 'v1', percentage: 60 },
+				],
+			),
+		).toBe(true)
+		expect(
+			sameDistribution(
+				[{ version: 'v0', percentage: 20 }],
+				previous.distribution,
+			),
+		).toBe(false)
+		expect(
+			sameDistribution(
 				[{ version: 'v1', percentage: 100 }],
+				[{ version: 'v2', percentage: 100 }],
+			),
+		).toBe(false)
+		expect(
+			sameDistribution(
+				[
+					{ version: 'v1', percentage: 80 },
+					{ version: 'v2', percentage: 20 },
+				],
+				previous.distribution,
+			),
+		).toBe(false)
+		expect(
+			sameDistribution(
+				[
+					{ version: 'v1', percentage: 70 },
+					{ version: 'v0', percentage: 30 },
+				],
 				previous.distribution,
 			),
 		).toBe(false)
@@ -343,6 +604,15 @@ describe('release policy and rollback failure reporting', () => {
 			),
 		).toBe(true)
 		expect(servesUploadedVersion(previous, 'v1')).toBe(false)
+		expect(formatDistributionPlain(previous.distribution)).toBe(
+			'v1 (80%), v0 (20%)',
+		)
+		expect(formatRevision(previous)).toBe(
+			'`dep-prev` (`v1` (80%), `v0` (20%))',
+		)
+		expect(formatRevisionPlain(previous)).toBe(
+			'dep-prev (v1 (80%), v0 (20%))',
+		)
 		expect(
 			rollbackMessage('abcdef123456', 'v'.repeat(200)).length,
 		).toBeLessThanOrEqual(120)
@@ -400,11 +670,26 @@ describe('release policy and rollback failure reporting', () => {
 		for (const outcome of outcomes) {
 			const error = releaseFailure(outcome)
 			expect(error.outcome.kind).toBe(outcome.kind)
+			expect(
+				error.facts.some(([label]) => label === 'Attempted deployment'),
+			).toBe(true)
 			expect(error.facts.length).toBeGreaterThanOrEqual(5)
 			expect(renderJobFailure('release', 'demo-web', error)).toContain(
 				'### `demo-web` was not deployed',
 			)
 		}
+
+		// When no Cloudflare deployment id was assigned before health failed, omit that fact row.
+		const withoutDeploymentId = releaseFailure({
+			kind: 'no-previous',
+			attempted: { ...attempted, deploymentId: undefined },
+			healthFailure,
+		})
+		expect(
+			withoutDeploymentId.facts.some(
+				([label]) => label === 'Attempted deployment',
+			),
+		).toBe(false)
 	})
 })
 
@@ -412,7 +697,7 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 	it('normalizes valid Infisical tailnet endpoints and rejects off-tailnet or malformed URLs', () => {
 		expect(
 			decodeVaultConfig({
-				url: 'https://Infisical.Tail4df91e.ts.net/api/',
+				url: 'https://Infisical.Tail4df91e.ts.net/api///',
 				identity: 'id-1',
 				project: 'proj-1',
 			}),
@@ -424,14 +709,39 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 			environment: VAULT_DEFAULTS.environment,
 			audience: VAULT_DEFAULTS.audience,
 		})
+		expect(
+			decodeVaultConfig({
+				url: 'https://a.b.ts.net',
+				identity: 'id-1',
+				project: 'proj-1',
+			}),
+		).toMatchObject({
+			api: 'https://a.b.ts.net/api',
+			hostname: 'a.b.ts.net',
+		})
+
+		for (const emptyUrl of [undefined, '   ']) {
+			expect(() =>
+				decodeVaultConfig({
+					url: emptyUrl,
+					identity: 'id-1',
+					project: 'proj-1',
+				}),
+			).toThrow(/not set/)
+		}
 
 		for (const badUrl of [
-			undefined,
+			'not a valid url',
 			'http://infisical.tail4df91e.ts.net',
 			'https://infisical.tail4df91e.ts.net:8443',
 			'https://user:pass@infisical.tail4df91e.ts.net',
+			'https://user@infisical.tail4df91e.ts.net',
+			'https://:pass@infisical.tail4df91e.ts.net',
 			'https://infisical.tail4df91e.ts.net?x=1',
+			'https://infisical.tail4df91e.ts.net#frag',
 			'https://evil.example.com',
+			'https://sub.infisical.tail4df91e.ts.net',
+			'https://infisical.tail4df91e.ts.net.evil.com',
 			'https://infisical.tail4df91e.ts.net/v2',
 		]) {
 			expect(() =>
@@ -450,6 +760,20 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 				project: 'proj-1',
 			}),
 		).toThrow(/whitespace/)
+		expect(() =>
+			decodeVaultConfig({
+				url: 'https://infisical.tail4df91e.ts.net',
+				identity: '   ',
+				project: 'proj-1',
+			}),
+		).toThrow(/not set/)
+		expect(() =>
+			decodeVaultConfig({
+				url: 'https://infisical.tail4df91e.ts.net',
+				identity: 'id-1',
+				project: undefined,
+			}),
+		).toThrow(/not set/)
 	})
 
 	it('verifies the vault hostname against live tailnet peers before OIDC minting', () => {
@@ -459,6 +783,26 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 			magicDnsSuffix: 'tail4df91e.ts.net.',
 			peerHostnames: ['Infisical.tail4df91e.ts.net.'],
 		}
+
+		expect(tailnetSuffix(healthyStatus)).toBe('tail4df91e.ts.net')
+		expect(
+			isTailnetPeer('infisical.tail4df91e.ts.net', healthyStatus),
+		).toBe(true)
+		expect(
+			isTailnetPeer('infisical.tail4df91e.ts.net', {
+				...healthyStatus,
+				backendState: 'Stopped',
+			}),
+		).toBe(false)
+		expect(
+			isTailnetPeer('infisical.tail4df91e.ts.net', {
+				...healthyStatus,
+				magicDnsEnabled: false,
+			}),
+		).toBe(false)
+		expect(isTailnetPeer('other.tail4df91e.ts.net', healthyStatus)).toBe(
+			false,
+		)
 
 		expect(() =>
 			refuseUntrustedTailnetHost(
@@ -482,7 +826,22 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 		).toThrow(/MagicDNS/)
 
 		expect(() =>
+			refuseUntrustedTailnetHost('infisical.tail4df91e.ts.net', {
+				...healthyStatus,
+				magicDnsEnabled: true,
+				magicDnsSuffix: '',
+			}),
+		).toThrow(/MagicDNS/)
+
+		expect(() =>
 			refuseUntrustedTailnetHost('infisical.other.ts.net', healthyStatus),
+		).toThrow(/does not belong to the connected tailnet/)
+
+		expect(() =>
+			refuseUntrustedTailnetHost(
+				'sub.infisical.tail4df91e.ts.net',
+				healthyStatus,
+			),
 		).toThrow(/does not belong to the connected tailnet/)
 
 		expect(() =>
@@ -503,7 +862,9 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 			'https://github.com/NextNodeSolutions/demo/actions/runs/123456',
 		)
 		expect(runIdIn(url)).toBe('123456')
-		expect(runIdIn(`${url}/attempts/2`)).toBe('123456')
+		expect(runIdIn(`${url}/attempts/12`)).toBe('123456')
+		expect(runIdIn(`${url}/jobs/1`)).toBeUndefined()
+		expect(runIdIn(`${url}/attempts/1/extra`)).toBeUndefined()
 		expect(
 			runIdIn('https://github.com/NextNodeSolutions/demo'),
 		).toBeUndefined()
