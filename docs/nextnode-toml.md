@@ -74,7 +74,7 @@ Constraints enforced on Worker files:
 
 - A Worker must declare `main`, `[assets]`, or both.
 - Every declared path (`main`, `assets.directory`, `migrations_dir`) must stay inside the `nextnode.toml` directory (no leading `/`, no `\`, no `..`), and after the build must resolve inside that directory with links resolved. Asset and migration directories must contain only regular files and directories.
-- Each `binding` must match uppercase letters, digits, and underscores, starting with an uppercase letter and ending with an uppercase letter or digit. Bindings must be unique across `d1_databases`, `r2_buckets`, and `[secrets]` `required` combined, and a secret cannot share a name with a `[vars]` entry.
+- Each `binding` must match uppercase letters, digits, and underscores, starting with an uppercase letter and ending with an uppercase letter or digit. Bindings must be unique across `[assets]` `binding`, `d1_databases`, `r2_buckets`, and `[secrets]` `required` combined, and a secret cannot share a name with a `[vars]` entry.
 - A static-only Worker (without `main`) cannot declare `d1_databases`, `r2_buckets`, `[secrets]`, or `[cache]`.
 - Worker name, Cloudflare account ID, database IDs/names, and bucket names are intentionally absent so no project file can target another project's resources.
 

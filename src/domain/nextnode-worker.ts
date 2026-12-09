@@ -70,6 +70,7 @@ export function decodeWorker(
 	refuseUnusableBindings(
 		main,
 		[...[...databases, ...buckets].map(store => store.binding), ...secrets],
+		assets?.options.binding,
 		refuse,
 	)
 	const cache = decodeCache(fields, decoding)
@@ -97,10 +98,12 @@ export function decodeWorker(
 function refuseUnusableBindings(
 	main: string | undefined,
 	bindings: readonly string[],
+	assetBinding: string | undefined,
 	refuse: Decoding['refuse'],
 ): void {
-	const repeated = bindings.find(
-		(binding, index) => bindings.indexOf(binding) !== index,
+	const named = assetBinding ? [...bindings, assetBinding] : bindings
+	const repeated = named.find(
+		(binding, index) => named.indexOf(binding) !== index,
 	)
 	if (repeated) throw refuse(`the binding ${repeated} is declared twice`)
 	if (!main && bindings.length) {
