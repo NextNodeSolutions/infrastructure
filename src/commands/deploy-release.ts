@@ -38,7 +38,7 @@ export async function deployRelease(): Promise<void> {
 		await prepareRelease(api, event, workspace, kind =>
 			installProfileOf(kind, 'release'),
 		)
-	const context = { event, root, artifact, identity, vault }
+	const context = { event, root, artifact, identity, vault, appVault }
 	const { declaration } = subject
 	await recorded(api, target, () => {
 		switch (declaration.kind) {
@@ -51,7 +51,6 @@ export async function deployRelease(): Promise<void> {
 					{ ...subject, declaration },
 					{
 						...context,
-						appVault,
 						token: api.token,
 						refuseStaleRelease,
 					},

@@ -21,6 +21,7 @@ import { committedSubject } from './release-subject.ts'
 
 import type { GitHub } from '../adapters/github-api.ts'
 import type { RunIdentity } from '../adapters/run-identity.ts'
+import type { RawAppVault } from '../adapters/vault.ts'
 import type { Declaration } from '../domain/declaration.ts'
 import type { InstallProfile } from '../domain/deploy-commands.ts'
 import type { DeployEntry } from '../domain/deployable.ts'
@@ -37,6 +38,7 @@ export type ReleaseContext = {
 	readonly artifact: string
 	readonly identity: RunIdentity
 	readonly vault: RawVaultConfig
+	readonly appVault: RawAppVault
 }
 
 export type DeployTarget = {

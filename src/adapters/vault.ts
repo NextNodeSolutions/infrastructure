@@ -202,11 +202,11 @@ export async function appSecrets(
 	if (!names.length) return {}
 	if (!project || !appIdentity)
 		throw new Error(
-			`Hetzner runtime secrets need ${APP_VAULT_VARIABLES.project} and ${APP_VAULT_VARIABLES.identity} set to the repository vault and its identity`,
+			`Application runtime secrets need ${APP_VAULT_VARIABLES.project} and ${APP_VAULT_VARIABLES.identity} set to the repository vault and its identity`,
 		)
 	if (project === platform.project || appIdentity === platform.identity)
 		throw new Error(
-			'Hetzner runtime secrets require a separate repository vault and OIDC identity',
+			'Application runtime secrets require a separate repository vault and OIDC identity',
 		)
 	const { vault, token } = await openVault(
 		identity,

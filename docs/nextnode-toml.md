@@ -20,11 +20,11 @@ A repository with no `nextnode.toml` deploys nothing and its deployment runs end
 
 The strict decoders in [src/domain/declaration.ts](../src/domain/declaration.ts), [src/domain/nextnode-toml.ts](../src/domain/nextnode-toml.ts), and [src/domain/nextnode-worker.ts](../src/domain/nextnode-worker.ts) define the exact accepted surface:
 
-| Dimension         | Supported                                                                                                                                                                                         | Refused or out of scope                                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Environments      | Production only (`[environments.production]`). Local development uses Wrangler directly against `nextnode.toml` (`wrangler dev --config nextnode.toml`, `wrangler types --config nextnode.toml`). | Any other `[environments.<name>]` table (`dev`, `preview`, `staging`); CI preview deployments.                                           |
-| Cloudflare Worker | Code (`main`), static assets (`[assets]`), or both, with Workers Cache (`[cache]`), D1 (`[[d1_databases]]`), R2 (`[[r2_buckets]]`), plain `[vars]`, production `domain`, and `[deploy]` `health`. | Other Cloudflare bindings, secrets, explicit Worker/account/database/bucket names or IDs, bindings or `[cache]` on a static-only Worker. |
-| npm package       | Public packages (`[package]` with `access = "public"`) published via npm Trusted Publishing (OIDC), with Sigstore provenance on public repositories and omitted on private/internal ones.         | Restricted/private npm packages, Worker keys in the same file, `publishConfig` in the packed manifest, stored npm tokens.                |
+| Dimension         | Supported                                                                                                                                                                                                                     | Refused or out of scope                                                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Environments      | Production only (`[environments.production]`). Local development uses Wrangler directly against `nextnode.toml` (`wrangler dev --config nextnode.toml`, `wrangler types --config nextnode.toml`).                             | Any other `[environments.<name>]` table (`dev`, `preview`, `staging`); CI preview deployments.                                                 |
+| Cloudflare Worker | Code (`main`), static assets (`[assets]`), or both, with Workers Cache (`[cache]`), D1 (`[[d1_databases]]`), R2 (`[[r2_buckets]]`), plain `[vars]`, secret names (`[secrets]`), production `domain`, and `[deploy]` `health`. | Other Cloudflare bindings, secret values, explicit Worker/account/database/bucket names or IDs, bindings or `[cache]` on a static-only Worker. |
+| npm package       | Public packages (`[package]` with `access = "public"`) published via npm Trusted Publishing (OIDC), with Sigstore provenance on public repositories and omitted on private/internal ones.                                     | Restricted/private npm packages, Worker keys in the same file, `publishConfig` in the packed manifest, stored npm tokens.                      |
 
 ## A Worker
 
@@ -42,6 +42,9 @@ migrations_dir = "migrations"
 [[r2_buckets]]
 binding = "BUCKET"
 
+[secrets]
+required = ["API_TOKEN"]
+
 [environments.production]
 domain = "api.example.com"
 
@@ -51,30 +54,33 @@ health = "/health"
 
 Worker keys use Wrangler's own names and semantics so the same file drives local Wrangler commands (`wrangler types --config nextnode.toml` generates binding types with a warning only for the non-Wrangler `[environments]` and `[deploy]` tables). Every unknown key is refused.
 
-| Key                                                         | Read as                                                                                                                                |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `main`                                                      | Worker script entry point, relative to the file's directory. Omit for a static-assets-only Worker.                                     |
-| `compatibility_date`                                        | Required date formatted `YYYY-MM-DD`.                                                                                                  |
-| `compatibility_flags`                                       | Optional list of Wrangler compatibility flags.                                                                                         |
-| `[assets]` `directory`                                      | Required when `[assets]` is present: static output directory produced by the build, inside the deployable.                             |
-| `[assets]` `binding`, `not_found_handling`, `html_handling` | Optional Wrangler asset configuration strings.                                                                                         |
-| `[cache]` `enabled`                                         | Optional boolean turning Cloudflare Workers Cache on or off for the Worker. Omit the table to leave caching unconfigured.              |
-| `[vars]`                                                    | Optional map of plain string variables safe to commit. Secrets are never declared in `nextnode.toml`.                                  |
-| `[[d1_databases]]` `binding`                                | D1 binding name; the platform provisions the database on first release and binds its ID automatically.                                 |
-| `[[d1_databases]]` `migrations_dir`                         | Optional migrations directory inside the deployable, applied remotely before each Worker upload.                                       |
-| `[[r2_buckets]]` `binding`                                  | R2 binding name; the platform provisions the bucket on first release and binds its name automatically.                                 |
-| `[environments.production]` `domain`                        | Production custom hostname in lowercase. Required if `[environments.production]` is present; omit the table to serve on `workers.dev`. |
-| `[deploy]` `health`                                         | Optional HTTP path starting with `/` probed after upload. Defaults to `/` when omitted.                                                |
+| Key                                                         | Read as                                                                                                                                                                                    |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `main`                                                      | Worker script entry point, relative to the file's directory. Omit for a static-assets-only Worker.                                                                                         |
+| `compatibility_date`                                        | Required date formatted `YYYY-MM-DD`.                                                                                                                                                      |
+| `compatibility_flags`                                       | Optional list of Wrangler compatibility flags.                                                                                                                                             |
+| `[assets]` `directory`                                      | Required when `[assets]` is present: static output directory produced by the build, inside the deployable.                                                                                 |
+| `[assets]` `binding`, `not_found_handling`, `html_handling` | Optional Wrangler asset configuration strings.                                                                                                                                             |
+| `[cache]` `enabled`                                         | Optional boolean turning Cloudflare Workers Cache on or off for the Worker. Omit the table to leave caching unconfigured.                                                                  |
+| `[vars]`                                                    | Optional map of plain string variables safe to commit. A secret value never appears in `nextnode.toml`.                                                                                    |
+| `[secrets]` `required`                                      | Optional list of secret names in uppercase letters, digits and underscores. Each release reads the values from the repository's vault and uploads them with the Worker as secret bindings. |
+| `[[d1_databases]]` `binding`                                | D1 binding name; the platform provisions the database on first release and binds its ID automatically.                                                                                     |
+| `[[d1_databases]]` `migrations_dir`                         | Optional migrations directory inside the deployable, applied remotely before each Worker upload.                                                                                           |
+| `[[r2_buckets]]` `binding`                                  | R2 binding name; the platform provisions the bucket on first release and binds its name automatically.                                                                                     |
+| `[environments.production]` `domain`                        | Production custom hostname in lowercase. Required if `[environments.production]` is present; omit the table to serve on `workers.dev`.                                                     |
+| `[deploy]` `health`                                         | Optional HTTP path starting with `/` probed after upload. Defaults to `/` when omitted.                                                                                                    |
 
 Constraints enforced on Worker files:
 
 - A Worker must declare `main`, `[assets]`, or both.
 - Every declared path (`main`, `assets.directory`, `migrations_dir`) must stay inside the `nextnode.toml` directory (no leading `/`, no `\`, no `..`), and after the build must resolve inside that directory with links resolved. Asset and migration directories must contain only regular files and directories.
-- Each `binding` must match uppercase letters, digits, and underscores, starting with an uppercase letter and ending with an uppercase letter or digit. Bindings must be unique across `d1_databases` and `r2_buckets` combined.
-- A static-only Worker (without `main`) cannot declare `d1_databases`, `r2_buckets`, or `[cache]`.
+- Each `binding` must match uppercase letters, digits, and underscores, starting with an uppercase letter and ending with an uppercase letter or digit. Bindings must be unique across `d1_databases`, `r2_buckets`, and `[secrets]` `required` combined, and a secret cannot share a name with a `[vars]` entry.
+- A static-only Worker (without `main`) cannot declare `d1_databases`, `r2_buckets`, `[secrets]`, or `[cache]`.
 - Worker name, Cloudflare account ID, database IDs/names, and bucket names are intentionally absent so no project file can target another project's resources.
 
 When `[cache]` sets `enabled = true`, Cloudflare serves cacheable responses from the Worker's edge cache without running the Worker, following the response's `Cache-Control` headers, and the Worker can purge its own cache from code. By default the Worker version is part of the cache key, so each new deployment starts with an empty cache and never serves responses cached by a previous version.
+
+`[secrets]` `required` is Wrangler's own table, so `wrangler types` types each name and `wrangler dev` reads local values from `.dev.vars`. [docs/deployment.md](deployment.md#releasing-a-worker) describes how a release reads and uploads the values.
 
 At release time, [src/domain/wrangler-config.ts](../src/domain/wrangler-config.ts) generates the full Wrangler configuration from the decoded declaration, the derived names, the provisioned D1 IDs, and the pre-bundled artifact (`no_bundle: true`, `find_additional_modules: true`, custom domain `routes` with `workers_dev: false` or `workers_dev: true` when no domain is declared, `preview_urls: false`, and `observability: { enabled: true }`).
 

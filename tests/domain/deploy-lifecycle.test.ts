@@ -461,6 +461,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			assets: { directory: 'dist', options: {} },
 			cache: undefined,
 			variables: {},
+			secrets: [],
 			databases: [
 				{ binding: 'DB', migrationsDirectory: 'migrations' },
 				{ binding: 'CACHE', migrationsDirectory: undefined },
@@ -486,6 +487,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			assets: { directory: 'dist', options: {} },
 			cache: undefined,
 			variables: {},
+			secrets: [],
 			databases: [],
 			buckets: [],
 			domain: undefined,
@@ -501,6 +503,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			assets: undefined,
 			cache: undefined,
 			variables: {},
+			secrets: [],
 			databases: [],
 			buckets: [],
 			domain: undefined,

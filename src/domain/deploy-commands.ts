@@ -122,10 +122,18 @@ export function upload(
 	wrangler: string,
 	config: string,
 	message: string,
+	secretsFile?: string,
 ): Command {
 	return {
 		program: wrangler,
-		args: ['deploy', '--config', config, '--message', message],
+		args: [
+			'deploy',
+			'--config',
+			config,
+			'--message',
+			message,
+			...(secretsFile ? ['--secrets-file', secretsFile] : []),
+		],
 	}
 }
 

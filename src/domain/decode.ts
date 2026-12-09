@@ -17,7 +17,11 @@ export type Decoder = {
 		label?: string,
 	) => Value
 	readonly optionalRecord: (fields: Fields, key: string) => Fields | undefined
-	readonly strings: (fields: Fields, key: string) => readonly string[]
+	readonly strings: (
+		fields: Fields,
+		key: string,
+		label?: string,
+	) => readonly string[]
 	readonly recordList: (parsed: unknown, what: string) => readonly Fields[]
 	readonly records: (fields: Fields, key: string) => readonly Fields[]
 	readonly keysOf: (fields: Fields, key: string) => readonly string[]
@@ -114,10 +118,10 @@ function lists(invalid: Invalid, { record, optionalRecord }: Scalars): Lists {
 	const recordList = (parsed: unknown, what: string): readonly Fields[] =>
 		listed(parsed, what).map(entry => record(entry, `an entry of ${what}`))
 	return {
-		strings: (fields, key) =>
+		strings: (fields, key, label = key) =>
 			list(fields, key).map(entry => {
 				if (typeof entry !== 'string')
-					throw invalid(`${key} must list strings`)
+					throw invalid(`${label} must list strings`)
 				return entry
 			}),
 		recordList,

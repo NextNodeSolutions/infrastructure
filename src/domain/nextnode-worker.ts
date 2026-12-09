@@ -25,6 +25,7 @@ export const WORKER_KEYS = [
 	'assets',
 	'cache',
 	'vars',
+	'secrets',
 	'd1_databases',
 	'r2_buckets',
 	'environments',
@@ -40,6 +41,7 @@ const DEFAULT_HEALTH_PATH = '/'
 const HOSTNAME =
 	/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
 const COMPATIBILITY_DATE = /^\d{4}-\d{2}-\d{2}$/
+export const ENVIRONMENT_NAME = /^[A-Z][A-Z0-9_]*$/
 const BINDING = /^[A-Z](?:[A-Z0-9_]*[A-Z0-9])?$/
 
 export function decodeWorker(
@@ -63,7 +65,13 @@ export function decodeWorker(
 	const buckets = decode
 		.records(fields, 'r2_buckets')
 		.map(entry => decodeBucket(entry, decoding))
-	refuseUnusableBindings(main, [...databases, ...buckets], refuse)
+	const variables = decodeVariables(fields, decoding)
+	const secrets = decodeSecrets(fields, variables, decoding)
+	refuseUnusableBindings(
+		main,
+		[...[...databases, ...buckets].map(store => store.binding), ...secrets],
+		refuse,
+	)
 	const cache = decodeCache(fields, decoding)
 	if (!main && cache) {
 		throw refuse(
@@ -77,7 +85,8 @@ export function decodeWorker(
 		compatibilityFlags: decode.strings(fields, 'compatibility_flags'),
 		assets,
 		cache,
-		variables: decodeVariables(fields, decoding),
+		variables,
+		secrets,
 		databases,
 		buckets,
 		domain: decodeDomain(fields, decoding),
@@ -87,17 +96,16 @@ export function decodeWorker(
 
 function refuseUnusableBindings(
 	main: string | undefined,
-	bound: readonly Bucket[],
+	bindings: readonly string[],
 	refuse: Decoding['refuse'],
 ): void {
-	const bindings = bound.map(resource => resource.binding)
 	const repeated = bindings.find(
 		(binding, index) => bindings.indexOf(binding) !== index,
 	)
 	if (repeated) throw refuse(`the binding ${repeated} is declared twice`)
 	if (!main && bindings.length) {
 		throw refuse(
-			'a Worker of static assets has no code to bind a database or a bucket to: add main',
+			'a Worker of static assets has no code to bind a database, a bucket or a secret to: add main',
 		)
 	}
 }
@@ -209,6 +217,42 @@ export function decodeDomain(
 		)
 	}
 	return domain
+}
+
+export function environmentNames(
+	fields: Fields,
+	key: string,
+	label: string,
+	{ decode, refuse }: Decoding,
+): readonly string[] {
+	const names = decode.strings(fields, key, label)
+	if (names.some(name => !ENVIRONMENT_NAME.test(name)))
+		throw refuse(`${label} must list uppercase environment variable names`)
+	return names
+}
+
+// Wrangler's own table, so local Wrangler commands know the names: a release reads the
+// values from the repository's vault.
+function decodeSecrets(
+	fields: Fields,
+	variables: Readonly<Record<string, string>>,
+	decoding: Decoding,
+): readonly string[] {
+	const secrets = decoding.decode.optionalRecord(fields, 'secrets')
+	if (!secrets) return []
+	decoding.decode.onlyKeys(secrets, ['required'], 'secrets')
+	const names = environmentNames(
+		secrets,
+		'required',
+		'secrets.required',
+		decoding,
+	)
+	const shadowed = names.find(name => Object.hasOwn(variables, name))
+	if (shadowed)
+		throw decoding.refuse(
+			`${shadowed} is declared in both [vars] and [secrets]`,
+		)
+	return names
 }
 
 function decodeHealthPath(

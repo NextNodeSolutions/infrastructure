@@ -146,17 +146,23 @@ export async function currentWorkerDeployment(
 	return decodeDeployment(active)
 }
 
-// Restores the exact captured version(s) and split without `force`, preserving
-// Cloudflare's safeguard against restoring across changed secrets. Returns the
-// created deployment ID; the caller reads back the active deployment via GET to
-// verify both the ID and full traffic distribution.
+export type WorkerRestore = {
+	readonly target: ServingRevision
+	readonly message: string
+	readonly isForced: boolean
+}
+
+// Restores the exact captured version(s) and split. Cloudflare refuses, with code 10220,
+// to restore a version whose secrets changed since, unless the restore is forced.
+// Returns the created deployment ID; the caller reads back the active deployment via
+// GET to verify both the ID and full traffic distribution.
 export async function restoreWorkerDeployment(
 	account: Account,
 	worker: string,
-	target: ServingRevision,
-	message: string,
+	{ target, message, isForced }: WorkerRestore,
 ): Promise<string> {
-	const reply = await ask(account, 'POST', deploymentsOf(account, worker), {
+	const path = `${deploymentsOf(account, worker)}${isForced ? '?force=true' : ''}`
+	const reply = await ask(account, 'POST', path, {
 		strategy: PERCENTAGE_STRATEGY,
 		versions: target.distribution.map(({ version, percentage }) => ({
 			version_id: version,

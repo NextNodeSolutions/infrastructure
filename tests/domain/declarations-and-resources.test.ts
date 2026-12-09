@@ -148,6 +148,7 @@ describe('decodeNextnodeToml', () => {
 			},
 			cache: { enabled: true },
 			variables: { PUBLIC_ENV: 'prod' },
+			secrets: [],
 			databases: [
 				{ binding: 'DB', migrationsDirectory: 'drizzle/migrations' },
 			],
@@ -612,6 +613,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					assets: undefined,
 					cache: undefined,
 					variables: {},
+					secrets: [],
 					databases: [],
 					buckets: [{ binding: 'CI_STATE' }],
 					domain: undefined,
@@ -845,6 +847,7 @@ describe('artifact paths and wrangler config generation', () => {
 			assets: { directory: 'dist', options: { binding: 'ASSETS' } },
 			cache: { enabled: true },
 			variables: { MODE: 'prod' },
+			secrets: [],
 			databases: [
 				{ binding: 'DB', migrationsDirectory: 'migrations' },
 				{ binding: 'CACHE_DB', migrationsDirectory: undefined },

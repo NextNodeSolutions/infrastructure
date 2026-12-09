@@ -21,14 +21,12 @@ import type {
 	AppProvision,
 	ProvisionedApp,
 } from '../adapters/pulumi-hetzner-app.ts'
-import type { RawAppVault } from '../adapters/vault.ts'
 import type { Fact, Released } from '../domain/deploy-summary.ts'
 import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
 import type { HetznerSubject } from '../domain/subject.ts'
 import type { ReleaseContext } from './deploy-job.ts'
 
 export type HetznerContext = ReleaseContext & {
-	readonly appVault: RawAppVault
 	readonly token: string
 	readonly refuseStaleRelease: () => Promise<void>
 }
