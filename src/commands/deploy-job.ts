@@ -11,6 +11,7 @@ import { branchTip } from '../adapters/github-api.ts'
 import { writeSummary } from '../adapters/github.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
+import { publishesToNpm } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderFailure } from '../domain/deploy-summary.ts'
 import { decodeDeployEntry } from '../domain/deployable.ts'
@@ -67,7 +68,7 @@ export function isNpmWorkflow(): boolean {
 
 export function requestedDeployable(): DeployEntry {
 	const requested = decodeDeployEntry(jsonVariable(DEPLOYABLE), DEPLOYABLE)
-	if (isNpmWorkflow() && requested.kind !== 'package') {
+	if (isNpmWorkflow() && !publishesToNpm(requested.kind)) {
 		throw new Error(
 			`${requested.name}: the npm workflow only publishes packages`,
 		)

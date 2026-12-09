@@ -15,6 +15,7 @@ import {
 import { hasVersion, isRegistered } from '../adapters/npm.ts'
 import { isTerminal, say } from '../adapters/terminal.ts'
 import { NEXTNODE_FILE } from '../domain/declaration.ts'
+import { publishesToNpm } from '../domain/deploy-commands.ts'
 import {
 	APPROVAL_HINT,
 	githubRepository,
@@ -46,7 +47,7 @@ async function declaredPackages(
 		),
 	)
 	return subjects
-		.filter(subject => subject.declaration.kind === 'package')
+		.filter(subject => publishesToNpm(subject.declaration.kind))
 		.map(publishedAs)
 }
 

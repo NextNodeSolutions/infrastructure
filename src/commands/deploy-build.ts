@@ -74,12 +74,22 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 		readPullRequestEvent().repository,
 		entry.directory,
 	)
-	if (subject.declaration.kind !== 'hetzner') {
-		await inGroup('Install dependencies', () => stream(INSTALL, project))
-		await runInOrder(
-			deployableBuild(entry, subject.manifest.scripts),
-			project,
-		)
+	switch (subject.declaration.kind) {
+		case 'worker':
+		case 'package':
+			await inGroup('Install dependencies', () =>
+				stream(INSTALL, project),
+			)
+			await runInOrder(
+				deployableBuild(entry, subject.manifest.scripts),
+				project,
+			)
+			break
+		// Its images build from their Dockerfiles while staging.
+		case 'hetzner':
+			break
+		default:
+			throw new Error('Unsupported deployable declaration')
 	}
 	const staging = {
 		programRoot: root,

@@ -1,3 +1,5 @@
+import { needsVault } from './deploy-commands.ts'
+
 import type { Declaration } from './declaration.ts'
 import type { Deployable, DeployEntry } from './deployable.ts'
 import type { Executor } from './executor.ts'
@@ -38,7 +40,7 @@ export function verifyOutputs(
 	program: string,
 	kind: Declaration['kind'],
 ): VerifyOutputs {
-	return { program, vault: kind === 'package' ? '' : VAULT_NEEDED }
+	return { program, vault: needsVault(kind) ? VAULT_NEEDED : '' }
 }
 
 export function deployOutputs(deploying: Deploying): DeployOutputs {

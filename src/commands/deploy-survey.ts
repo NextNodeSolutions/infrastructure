@@ -57,14 +57,23 @@ export async function survey(
 		),
 	)
 	refuseSharedNames(subjects.map(subject => subject.deployable))
-	for (const subject of subjects) {
-		if (subject.declaration.kind === 'hetzner')
-			assignedTarget(
-				programRoot(),
-				event.repositoryId,
-				subject.deployable,
-				subject.declaration,
-			)
+	for (const { deployable, declaration } of subjects) {
+		switch (declaration.kind) {
+			// Their target derives from the repository alone.
+			case 'worker':
+			case 'package':
+				break
+			case 'hetzner':
+				assignedTarget(
+					programRoot(),
+					event.repositoryId,
+					deployable,
+					declaration,
+				)
+				break
+			default:
+				throw new Error('Unsupported deployable declaration')
+		}
 	}
 	const rows = await planRows(subjects, {
 		api,

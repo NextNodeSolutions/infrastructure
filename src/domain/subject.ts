@@ -48,10 +48,22 @@ export function subjectOf(
 		deployable,
 		declaration,
 		manifest,
-		resources:
-			declaration.kind === 'package'
-				? NO_RESOURCES
-				: resourcePlan(deployable, declaration),
+		resources: resourcesOf(deployable, declaration),
+	}
+}
+
+function resourcesOf(
+	deployable: Deployable,
+	declaration: Declaration,
+): ResourcePlan {
+	switch (declaration.kind) {
+		case 'worker':
+		case 'hetzner':
+			return resourcePlan(deployable, declaration)
+		case 'package':
+			return NO_RESOURCES
+		default:
+			throw new Error('Unsupported deployable declaration')
 	}
 }
 

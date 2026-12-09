@@ -69,19 +69,33 @@ async function verdictOf(
 	sinceDeployed: SinceDeployed,
 ): Promise<Verdict> {
 	const { deployable } = subject
-	if (subject.declaration.kind !== 'package') {
-		const deployed = await lastDeployedCommit(evidence.api, deployable.name)
-		return deployed
-			? verdictFor(deployable, deployed, await sinceDeployed(deployed))
-			: NEVER_DEPLOYED
+	switch (subject.declaration.kind) {
+		case 'worker':
+		case 'hetzner': {
+			const deployed = await lastDeployedCommit(
+				evidence.api,
+				deployable.name,
+			)
+			return deployed
+				? verdictFor(
+						deployable,
+						deployed,
+						await sinceDeployed(deployed),
+					)
+				: NEVER_DEPLOYED
+		}
+		case 'package': {
+			const published = publishedAs(subject)
+			return publicationVerdict({
+				version: published.version,
+				registry: (await hasVersion(published))
+					? 'has this version'
+					: 'lacks this version',
+			})
+		}
+		default:
+			throw new Error('Unsupported deployable declaration')
 	}
-	const published = publishedAs(subject)
-	return publicationVerdict({
-		version: published.version,
-		registry: (await hasVersion(published))
-			? 'has this version'
-			: 'lacks this version',
-	})
 }
 
 // Direct deployments use the deployed commit recorded on GitHub. Packages use the registry version.

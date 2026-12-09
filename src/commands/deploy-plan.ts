@@ -10,6 +10,7 @@ import {
 } from '../adapters/github.ts'
 import { isRegistered } from '../adapters/npm.ts'
 import { programRoot } from '../adapters/relocation.ts'
+import { publishesToNpm } from '../domain/deploy-commands.ts'
 import { planOutputs } from '../domain/deploy-outputs.ts'
 import {
 	NOT_A_PROPOSAL,
@@ -48,7 +49,7 @@ function npmSetupRows(
 		rows
 			.filter(
 				({ deployable, verdict }) =>
-					deployable.kind === 'package' && verdict.deploys,
+					publishesToNpm(deployable.kind) && verdict.deploys,
 			)
 			.map(async ({ deployable }): Promise<NpmSetupRow> => ({
 				name: deployable.package,
