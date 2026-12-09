@@ -200,6 +200,7 @@ function describeRelease(
 			['Address', url],
 			['Commit', `\`${short(revision)}\``],
 			['VPS', `\`${vps.hostname}\` (Hetzner server ${vps.id})`],
+			['Slot', `\`${deployed.slot}\``],
 			['Health', `HTTP ${deployed.status}`],
 			[
 				'Previous revision',

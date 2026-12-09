@@ -135,10 +135,18 @@ export async function stageImage(
 	return localReference
 }
 
+const SLOTS = ['blue', 'green'] as const
+
+type VpsReleaseResult = {
+	readonly status: number
+	readonly previous: string | null
+	readonly slot: (typeof SLOTS)[number]
+}
+
 export async function deployToVps(
 	destination: Destination,
 	release: VpsRelease,
-): Promise<{ readonly status: number; readonly previous: string | null }> {
+): Promise<VpsReleaseResult> {
 	const reply = await invoke(
 		destination,
 		{ action: 'release', ...release },
@@ -149,5 +157,6 @@ export async function deployToVps(
 	return {
 		status: decode.number(reply, 'status'),
 		previous: typeof reply.previous === 'string' ? reply.previous : null,
+		slot: decode.oneOf(reply, 'slot', SLOTS),
 	}
 }
