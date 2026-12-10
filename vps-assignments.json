@@ -1,6 +1,6 @@
 {
 	"canary-hetzner": {
-		"location": "fsn1",
+		"location": "hel1",
 		"server_type": "cx23",
 		"repositories": {
 			"1486808688": ["canary-hetzner.nextnode.fr"],
