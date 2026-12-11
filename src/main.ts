@@ -9,11 +9,13 @@ import { deployPlan } from './commands/deploy-plan.ts'
 import { deployRelease } from './commands/deploy-release.ts'
 import { deployVerify } from './commands/deploy-verify.ts'
 import { discover } from './commands/discover.ts'
+import { ready } from './commands/ready.ts'
 import { causeOf, Refusal } from './domain/refusal.ts'
 
 const COMMANDS: Record<string, () => Promise<void>> = {
 	discover,
 	check,
+	ready,
 	'check-npm-publisher': checkNpmPublisher,
 	build,
 	'deploy-plan': deployPlan,

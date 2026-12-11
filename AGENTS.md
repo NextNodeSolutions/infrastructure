@@ -41,7 +41,7 @@ A change that weakens any guarantee is wrong, even if it compiles.
 - **Executor detection follows repository shape** in order: `single` (no `pnpm-workspace.yaml`), `pnpm` (`pnpm-workspace.yaml` without `turbo.json`), `turbo` (`pnpm-workspace.yaml` with `turbo.json`).
 - **Matrix outputs are JSON guarded against empty matrices.** Empty matrices are skipped via `if:` conditions rather than failing GitHub Actions.
 - **Statuses follow the check and package name.** Rulesets check the workflow run conclusion rather than hardcoded job names.
-- **Known scripts live in one domain catalogue.** [src/domain/checks.ts](src/domain/checks.ts) defines script names, status labels, whether a workspace root may declare each check repository-wide, and the platform-required audit label. Matrix entries, summaries, and statuses all derive from it.
+- **Known scripts live in one domain catalogue.** [src/domain/checks.ts](src/domain/checks.ts) defines script names, status labels, whether a workspace root may declare each check repository-wide, which stage (`quality` or `merge`) each check belongs to, and the platform-required audit label. Matrix entries, summaries, and statuses all derive from it.
 - **Platform-required checks run on isolated copies.** [src/adapters/audit.ts](src/adapters/audit.ts) copies `pnpm-lock.yaml` beside an empty `{}` `package.json` in `RUNNER_TEMP` so project `.npmrc` or `pnpm.auditConfig` cannot influence the verdict.
 - **GitHub line protocols go through [src/adapters/github.ts](src/adapters/github.ts).** Outputs reject line breaks, annotations and groups escape control characters, and secrets are masked before use.
 
@@ -84,7 +84,7 @@ Deployments are real: merges on a canary change live Worker traffic, create Clou
 
 ## Extending
 
-- **New repository-declared check**: add its script name, label, and `isRepositoryWide` flag in [src/domain/checks.ts](src/domain/checks.ts). Matrix, statuses, and summaries derive automatically.
+- **New repository-declared check**: add its script name, label, `isRepositoryWide` flag, and `stage` (`quality` or `merge`) in [src/domain/checks.ts](src/domain/checks.ts). Matrix, statuses, and summaries derive automatically.
 - **New platform-required check**: add a `CheckEntry` kind in [src/domain/plan.ts](src/domain/plan.ts) with its decoder arm and command/adapter, running on an isolated copy of its committed inputs outside project configuration. It must apply to every repository with a root `package.json`, require zero project config, and come with a failing-attack probe proving projects cannot disable or redirect it.
 - **New executor**: add it to `EXECUTORS` and `executorFor` in [src/domain/executor.ts](src/domain/executor.ts); TypeScript will flag every command table requiring an arm. Honor the project's task graph and pass package/script names as argument array elements.
 - **New root invalidation file**: add it to `ROOT_FILES` in [src/domain/selection.ts](src/domain/selection.ts) only when every workspace package depends on it.

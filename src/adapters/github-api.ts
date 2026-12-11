@@ -117,6 +117,21 @@ export async function branchTip(
 	}
 }
 
+// Read live rather than from the event: a re-run keeps the event of the run's first
+// attempt, which describes the pull request as it was when the run started.
+export async function isDraft(
+	api: GitHub,
+	pullRequest: number,
+): Promise<boolean> {
+	const reply = await api.get(`/pulls/${pullRequest}`)
+	if (!isSuccess(reply))
+		throw refusedBy(reply, `read pull request #${pullRequest}`)
+	const decode = decoder(
+		message => new Error(`GitHub pull request: ${message}`),
+	)
+	return decode.boolean(fieldsOf(reply, 'the pull request'), 'draft')
+}
+
 // A file as the commit holds it, read through the API: the job that reads it this way
 // needs no checkout of the project, so nothing of the project lands on its disk.
 export async function readFileAt(

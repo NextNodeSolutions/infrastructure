@@ -7,6 +7,7 @@ import {
 import { decoder } from './decode.ts'
 import { EXECUTORS } from './executor.ts'
 
+import type { Stage } from './checks.ts'
 import type { Executor } from './executor.ts'
 
 export type Package = {
@@ -37,40 +38,53 @@ export type BuildPlan = {
 	readonly packages: readonly string[]
 }
 
+// Security and code quality run on every push. The merge checks run once the pull
+// request is ready for review, and Build once security and code quality passed.
 export type Plan = {
-	readonly checks: readonly CheckEntry[]
+	readonly security: readonly AuditCheck[]
+	readonly quality: readonly ScriptCheck[]
+	readonly merge: readonly ScriptCheck[]
 	readonly build: BuildPlan | undefined
 }
 
 function packageChecks(
 	packages: readonly Package[],
 	executor: Executor,
+	stage: Stage,
 ): readonly ScriptCheck[] {
 	return packages.flatMap(member =>
-		declaredChecks(member.scripts).map(check => ({
-			kind: 'script' as const,
-			name:
-				executor === 'single'
-					? check.label
-					: `${check.label} (${member.name})`,
-			package: member.name,
-			script: check.script,
-			executor,
-		})),
+		declaredChecks(member.scripts)
+			.filter(check => check.stage === stage)
+			.map(check => ({
+				kind: 'script' as const,
+				name:
+					executor === 'single'
+						? check.label
+						: `${check.label} (${member.name})`,
+				package: member.name,
+				script: check.script,
+				executor,
+			})),
 	)
 }
 
 // A single package is its own root, so its scripts are already its checks. A workspace
 // root runs its script from the root itself, with no package of the graph built first.
-function rootChecks(root: Package, executor: Executor): readonly ScriptCheck[] {
+function rootChecks(
+	root: Package,
+	executor: Executor,
+	stage: Stage,
+): readonly ScriptCheck[] {
 	if (executor === 'single') return []
-	return repositoryChecks(root.scripts).map(check => ({
-		kind: 'script' as const,
-		name: check.label,
-		package: root.name,
-		script: check.script,
-		executor: 'single' as const,
-	}))
+	return repositoryChecks(root.scripts)
+		.filter(check => check.stage === stage)
+		.map(check => ({
+			kind: 'script' as const,
+			name: check.label,
+			package: root.name,
+			script: check.script,
+			executor: 'single' as const,
+		}))
 }
 
 export function planFor(
@@ -81,12 +95,14 @@ export function planFor(
 	const building = packages
 		.filter(member => hasBuildScript(member.scripts))
 		.map(member => member.name)
+	const staged = (stage: Stage): readonly ScriptCheck[] => [
+		...packageChecks(packages, executor, stage),
+		...rootChecks(root, executor, stage),
+	]
 	return {
-		checks: [
-			...packageChecks(packages, executor),
-			...rootChecks(root, executor),
-			{ kind: 'audit', name: AUDIT_LABEL },
-		],
+		security: [{ kind: 'audit', name: AUDIT_LABEL }],
+		quality: staged('quality'),
+		merge: staged('merge'),
 		build: building.length ? { executor, packages: building } : undefined,
 	}
 }

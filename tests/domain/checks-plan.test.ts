@@ -206,7 +206,8 @@ describe('checks catalogue, planFor, and decoders', () => {
 		}
 		const plan = planFor(root, [root], 'single')
 
-		expect(plan.checks).toEqual([
+		expect(plan.security).toEqual([{ kind: 'audit', name: AUDIT_LABEL }])
+		expect(plan.quality).toEqual([
 			{
 				kind: 'script',
 				name: 'Lint',
@@ -214,6 +215,8 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'lint',
 				executor: 'single',
 			},
+		])
+		expect(plan.merge).toEqual([
 			{
 				kind: 'script',
 				name: 'Proofs',
@@ -221,7 +224,6 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'proof:check',
 				executor: 'single',
 			},
-			{ kind: 'audit', name: AUDIT_LABEL },
 		])
 		expect(plan.build).toEqual({
 			executor: 'single',
@@ -242,7 +244,10 @@ describe('checks catalogue, planFor, and decoders', () => {
 		}
 
 		const fullPlan = planFor(root, [pkg], 'pnpm')
-		expect(fullPlan.checks).toEqual([
+		expect(fullPlan.security).toEqual([
+			{ kind: 'audit', name: AUDIT_LABEL },
+		])
+		expect(fullPlan.quality).toEqual([
 			{
 				kind: 'script',
 				name: 'TypeScript (@nextnode-solutions/web)',
@@ -250,6 +255,8 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'type-check',
 				executor: 'pnpm',
 			},
+		])
+		expect(fullPlan.merge).toEqual([
 			{
 				kind: 'script',
 				name: 'Proofs (@nextnode-solutions/web)',
@@ -264,7 +271,6 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'proof:check',
 				executor: 'single',
 			},
-			{ kind: 'audit', name: AUDIT_LABEL },
 		])
 		expect(fullPlan.build).toEqual({
 			executor: 'pnpm',
@@ -272,7 +278,11 @@ describe('checks catalogue, planFor, and decoders', () => {
 		})
 
 		const markdownOnlyPlan = planFor(root, [], 'pnpm')
-		expect(markdownOnlyPlan.checks).toEqual([
+		expect(markdownOnlyPlan.security).toEqual([
+			{ kind: 'audit', name: AUDIT_LABEL },
+		])
+		expect(markdownOnlyPlan.quality).toEqual([])
+		expect(markdownOnlyPlan.merge).toEqual([
 			{
 				kind: 'script',
 				name: 'Proofs',
@@ -280,7 +290,6 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'proof:check',
 				executor: 'single',
 			},
-			{ kind: 'audit', name: AUDIT_LABEL },
 		])
 		expect(markdownOnlyPlan.build).toBeUndefined()
 	})
@@ -464,7 +473,14 @@ describe('commands, selection, outputs, and summary', () => {
 	})
 
 	it('encodes outputs and renders repository-wide checks in the summary', () => {
-		expect(NOTHING_TO_CHECK).toEqual({ node: '', checks: '[]', build: '' })
+		expect(NOTHING_TO_CHECK).toEqual({
+			node: '',
+			security: '[]',
+			quality: '[]',
+			merge: '[]',
+			mergeNames: '[]',
+			build: '',
+		})
 		const root = {
 			name: 'mono',
 			directory: '.',
@@ -490,7 +506,10 @@ describe('commands, selection, outputs, and summary', () => {
 			executor: 'pnpm',
 			packages: ['@nn/web'],
 		})
-		expect(JSON.parse(outputsWithBuild.checks)).toHaveLength(4)
+		expect(JSON.parse(outputsWithBuild.security)).toHaveLength(1)
+		expect(JSON.parse(outputsWithBuild.quality)).toHaveLength(2)
+		expect(JSON.parse(outputsWithBuild.merge)).toHaveLength(1)
+		expect(JSON.parse(outputsWithBuild.mergeNames)).toEqual(['Proofs'])
 
 		const planWithoutBuild = planFor(root, [noBuildPkg], 'pnpm')
 		expect(
@@ -505,6 +524,8 @@ describe('commands, selection, outputs, and summary', () => {
 			executor: 'pnpm',
 			root,
 			packages: [pkg, noBuildPkg],
+			merge: ['Proofs'],
+			isPullRequest: true,
 			programRevision: 'deadbeef',
 		})
 		expect(summary).toContain('| `@nn/web` | `apps/web` | lint, build |')
@@ -529,6 +550,8 @@ describe('commands, selection, outputs, and summary', () => {
 					scripts: ['lint', 'proof:check'],
 				},
 			],
+			merge: ['Proofs'],
+			isPullRequest: true,
 			programRevision: 'deadbeef',
 		})
 		expect(singleSummary).toContain(

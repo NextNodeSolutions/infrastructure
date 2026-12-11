@@ -8,8 +8,7 @@ import { requiredVariable } from './environment.ts'
 import type { Fields } from '../domain/decode.ts'
 import type { PullRequestEvent } from '../domain/occasion.ts'
 
-const NOT_A_PULL_REQUEST =
-	'the Deploy workflow runs on pull request events only'
+const NOT_A_PULL_REQUEST = 'this command runs on pull request events only'
 
 // GitHub leaves the head repository empty once a fork is deleted.
 function isNamed(repository: unknown, fullName: string): boolean {
@@ -26,6 +25,20 @@ function idOf(repository: Fields): string {
 		)
 	}
 	return String(id)
+}
+
+function numberOf(pullRequest: Fields): number {
+	const { number } = pullRequest
+	if (
+		typeof number !== 'number' ||
+		!Number.isSafeInteger(number) ||
+		number <= 0
+	) {
+		throw new Error(
+			`pull_request.number must be a positive integer: ${NOT_A_PULL_REQUEST}`,
+		)
+	}
+	return number
 }
 
 // The event GitHub wrote for this run. It is the one description of the pull request
@@ -53,6 +66,7 @@ export function readPullRequestEvent(): PullRequestEvent {
 			'repository.visibility',
 		),
 		defaultBranch: decode.string(repository, 'default_branch'),
+		number: numberOf(pullRequest),
 		baseRef: decode.string(base, 'ref'),
 		headRef: decode.string(head, 'ref'),
 		headSha: decode.string(head, 'sha'),
