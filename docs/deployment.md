@@ -85,7 +85,7 @@ For a Worker or Hetzner application, the baseline is the most recent GitHub depl
 
 Because the pipeline keeps no separate release database, a failed, cancelled, or missed run self-heals on the next run. Independently of deployment records, both `deploy-verify` and `deploy-release` check that `event.headSha` is still the live default-branch tip (`refuseStale`) before requesting credentials, so an older run never overwrites a newer commit even if deployment records were deleted.
 
-A change reaches a workspace package when `pnpm --filter ...[<deployed>]` selects it (the package or any transitive dependency changed), or when any root file in `ROOT_FILES` ([src/domain/selection.ts](../src/domain/selection.ts)) changed. Single-package repositories are always reached. Unlike `Checks`, deployment selection ignores no files: Markdown and content files trigger deployment just like source code.
+A change reaches a workspace package when `pnpm --filter ...[<deployed>]` selects it (the package or any transitive dependency changed), or when any root file in `ROOT_FILES` ([src/domain/selection.ts](../src/domain/selection.ts)) changed. Changes to `nextnode.toml` also select workspace applications so linked addresses are refreshed. Single-package repositories are always reached. Unlike `Checks`, deployment selection ignores no files: Markdown and content files trigger deployment just like source code.
 
 An npm package publishes once per version: a merge that does not change `package.json` `version` skips publication and states so in the summary.
 
@@ -374,7 +374,7 @@ What crosses from untrusted jobs into trusted jobs, and how it is handled:
 
 | What crosses                       | How it is taken                                                                                                                                                                                                                |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DEPLOYABLE` matrix entry          | Treated as an untrusted request. Its `directory` must stay inside the repository, and the commit must derive the exact same deployable `name` and `kind` from that directory.                                                  |
+| `DEPLOYABLE` matrix entry          | Treated as an untrusted request. Its target and sibling directories must stay inside the repository. The commit must derive the requested `name` and `kind` and supplies the public domains for linked URLs.                   |
 | `NPM_PACKAGES` output (npm check)  | Validated as npm package names; `check-npm-publisher` only tests OIDC token exchange and discards returned tokens without writing or publishing.                                                                               |
 | `nextnode.toml` and `package.json` | Re-read at `event.headSha` through GitHub's API, never from build artifacts. Unknown `nextnode.toml` keys are refused.                                                                                                         |
 | Build artifacts                    | Treated strictly as data. Any entry other than a regular file or directory is refused. Worker bundles upload with `no_bundle: true`; migrations target only the deployable's databases; npm publishes with `--ignore-scripts`. |

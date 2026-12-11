@@ -117,6 +117,12 @@ Services reach each other by Compose service name and container port. The platfo
 
 Add `[hetzner.postgres]` for a PostgreSQL service with a persistent volume. Set `version = 18` or omit it. `backups` defaults to `true`, which enables WAL archiving, daily physical backups and daily logical dumps in a derived private R2 bucket. PostgreSQL has no public port. Services that request `postgres` get an application-role connection URL, and the PostgreSQL service alone receives the backup credentials.
 
+## Public URLs between applications
+
+In a workspace with multiple applications, NextNode provides their declared production HTTPS URLs to each Worker build, to Workers with code as runtime bindings, and to Hetzner services as environment variables. A workspace application named `@project/strapi` provides `STRAPI_URL`. The platform removes the npm scope, uppercases the name, replaces dashes with underscores, and adds `_URL`. A name that starts with a digit or underscore receives an `APP_` prefix. The platform uses the public domain of the application, including for a Hetzner application hosting multiple services. A Worker served only on `workers.dev` provides no URL.
+
+For an Astro workspace package named `web` and a Hetzner package named `strapi`, Astro can use `WEB_URL` for its canonical URL and the Worker can use `STRAPI_URL` for API calls. Strapi can use `STRAPI_URL` for its public URL and `WEB_URL` as an allowed CORS origin. Application code decides how to use the URLs. Declare the hostname once in each application's `[environments.production]`. NextNode refuses conflicts between generated URL names and declared runtime variables, bindings, or secrets.
+
 ## A package
 
 ```toml

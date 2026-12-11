@@ -226,15 +226,23 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 		})
 
 		expect(
-			deployableBuild({ ...deployable, executor: 'single' }, ['lint']),
+			deployableBuild(
+				{ ...deployable, executor: 'single', siblings: [] },
+				['lint'],
+			),
 		).toEqual([])
 		expect(
-			deployableBuild({ ...deployable, executor: 'single' }, ['build']),
+			deployableBuild(
+				{ ...deployable, executor: 'single', siblings: [] },
+				['build'],
+			),
 		).toEqual([{ program: 'pnpm', args: ['run', 'build'] }])
 		// Workspace packages without their own build script still invoke workspace build so
 		// upstream workspace dependencies are built before bundling or packing.
 		expect(
-			deployableBuild({ ...deployable, executor: 'pnpm' }, ['lint']),
+			deployableBuild({ ...deployable, executor: 'pnpm', siblings: [] }, [
+				'lint',
+			]),
 		).toEqual([
 			{
 				program: 'pnpm',
@@ -248,7 +256,10 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			},
 		])
 		expect(
-			deployableBuild({ ...deployable, executor: 'turbo' }, ['lint']),
+			deployableBuild(
+				{ ...deployable, executor: 'turbo', siblings: [] },
+				['lint'],
+			),
 		).toEqual([
 			{
 				program: 'pnpm',
@@ -393,10 +404,11 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			toolchain: { pnpmVersion: '10.11.0', nodeMajor: 24 },
 			executor: 'pnpm',
 			deployables: [deployable],
+			declared: [deployable.directory],
 		})
 		expect(out.node).toBe('24')
 		expect(JSON.parse(out.builds)).toEqual([
-			{ ...deployable, executor: 'pnpm' },
+			{ ...deployable, executor: 'pnpm', siblings: [] },
 		])
 
 		expect(markdownTable(['A', 'B'], [['1', '2']])).toEqual([

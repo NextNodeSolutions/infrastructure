@@ -22,9 +22,13 @@ export type Placement = {
 	readonly package: string
 }
 
-// What discovery hands to a job of the matrix. The release job reads the directory as a
-// request and derives everything else from the commit.
-export type DeployEntry = Deployable & { readonly executor: Executor }
+// What discovery hands to a job of the matrix. The release job reads the directory, and
+// the other directories that declare in the repository, as a request: it derives
+// everything else from the commit.
+export type DeployEntry = Deployable & {
+	readonly executor: Executor
+	readonly siblings: readonly string[]
+}
 
 const KIND_OF: { readonly [Kind in Declaration['kind']]: Kind } = {
 	worker: 'worker',
@@ -35,6 +39,14 @@ const KINDS = Object.values(KIND_OF)
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const SCOPE = /^@[^/]+\//
 const DIRECTORY = /^(?:\.|[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)$/
+
+export function unscoped(packageName: string): string {
+	return packageName.replace(SCOPE, '')
+}
+
+function isInsideRepository(directory: string): boolean {
+	return DIRECTORY.test(directory) && !directory.split('/').includes('..')
+}
 
 export function declarationFile(directory: string): string {
 	return fileIn(directory, NEXTNODE_FILE)
@@ -54,9 +66,7 @@ export function deployableFor(
 		)
 	}
 	const name = (
-		isRoot
-			? repository
-			: `${repository}-${placement.package.replace(SCOPE, '')}`
+		isRoot ? repository : `${repository}-${unscoped(placement.package)}`
 	).toLowerCase()
 	if (!NAME.test(name)) {
 		throw refusal(
@@ -96,13 +106,17 @@ export function decodeDeployEntry(
 	const kind = decode.oneOf(fields, 'kind', KINDS)
 	const executor = decode.oneOf(fields, 'executor', EXECUTORS)
 	const directory = decode.string(fields, 'directory')
-	if (!DIRECTORY.test(directory) || directory.split('/').includes('..'))
+	if (!isInsideRepository(directory))
 		throw invalid('directory must be a path inside the repository')
+	const siblings = decode.strings(fields, 'siblings')
+	if (!siblings.every(isInsideRepository))
+		throw invalid('siblings must be paths inside the repository')
 	return {
 		name: decode.string(fields, 'name'),
 		kind,
 		directory,
 		package: decode.string(fields, 'package'),
 		executor,
+		siblings,
 	}
 }

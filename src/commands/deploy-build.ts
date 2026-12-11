@@ -9,7 +9,7 @@ import {
 	scratchDirectory,
 } from '../adapters/artifact-files.ts'
 import { readSubject } from '../adapters/checkout.ts'
-import { requiredVariable } from '../adapters/environment.ts'
+import { buildEnvironment, requiredVariable } from '../adapters/environment.ts'
 import { readPullRequestEvent } from '../adapters/event.ts'
 import { inGroup, writeSummary } from '../adapters/github.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
@@ -31,6 +31,7 @@ import {
 	stagedWorker,
 } from '../domain/deploy-summary.ts'
 import { declarationFile } from '../domain/deployable.ts'
+import { linksOf } from '../domain/links.ts'
 import { causeOf } from '../domain/refusal.ts'
 import { bundlingConfig } from '../domain/wrangler-config.ts'
 
@@ -69,28 +70,11 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 	const artifact = artifactDirectory(project)
 	const root = programRoot()
 	await installDependencies(root, installProfileOf(entry.kind, 'build'))
-	const subject = await readSubject(
-		project,
-		readPullRequestEvent().repository,
-		entry.directory,
-	)
-	switch (subject.declaration.kind) {
-		case 'worker':
-		case 'package':
-			await inGroup('Install dependencies', () =>
-				stream(INSTALL, project),
-			)
-			await runInOrder(
-				deployableBuild(entry, subject.manifest.scripts),
-				project,
-			)
-			break
-		// Its images build from their Dockerfiles while staging.
-		case 'hetzner':
-			break
-		default:
-			throw new Error('Unsupported deployable declaration')
-	}
+	const { repository } = readPullRequestEvent()
+	const declared = (directory: string): ReturnType<typeof readSubject> =>
+		readSubject(project, repository, directory)
+	const subject = await declared(entry.directory)
+	await buildProject(project, entry, subject, declared)
 	const staging = {
 		programRoot: root,
 		name: entry.name,
@@ -101,6 +85,38 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 	const staged = await stage(staging, subject.declaration)
 	moveDirectory(staging.staged, artifact)
 	return staged
+}
+
+async function buildProject(
+	project: string,
+	entry: DeployEntry,
+	subject: Awaited<ReturnType<typeof readSubject>>,
+	declared: (directory: string) => ReturnType<typeof readSubject>,
+): Promise<void> {
+	const commands = deployableBuild(entry, subject.manifest.scripts)
+	switch (subject.declaration.kind) {
+		case 'worker': {
+			const siblings = await Promise.all(entry.siblings.map(declared))
+			const environment = buildEnvironment(
+				linksOf([subject, ...siblings]),
+			)
+			await inGroup('Install dependencies', () =>
+				stream(INSTALL, project),
+			)
+			await runInOrder(commands, project, environment)
+			break
+		}
+		case 'package':
+			await inGroup('Install dependencies', () =>
+				stream(INSTALL, project),
+			)
+			await runInOrder(commands, project)
+			break
+		case 'hetzner':
+			break
+		default:
+			throw new Error('Unsupported deployable declaration')
+	}
 }
 
 function stage(

@@ -56,3 +56,21 @@ export function toolEnvironment(named: ToolEnvironment): ToolEnvironment {
 	})
 	return { ...Object.fromEntries(inherited), ...named }
 }
+
+// Project builds already inherit the job environment; public URLs may add to it.
+export function buildEnvironment(links: ToolEnvironment): ToolEnvironment {
+	const environment = Object.fromEntries(
+		Object.entries(process.env).filter(
+			(entry): entry is [string, string] => entry[1] !== undefined,
+		),
+	)
+	for (const [name, url] of Object.entries(links)) {
+		const existing = environment[name]
+		if (existing !== undefined && existing !== url)
+			throw new Error(
+				`${name} already has a value in the build environment; remove it to use the declared production URL`,
+			)
+		environment[name] = url
+	}
+	return environment
+}
