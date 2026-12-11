@@ -14,7 +14,7 @@ import { KEPT, importsOf, managedIn, openStack } from './pulumi.ts'
 
 import type * as Cloudflare from '@pulumi/cloudflare'
 import type * as Pulumi from '@pulumi/pulumi'
-import type { ImportResource } from '@pulumi/pulumi/automation/index.js'
+import type { ImportResource, Stack } from '@pulumi/pulumi/automation/index.js'
 import type * as Random from '@pulumi/random'
 import type * as Tls from '@pulumi/tls'
 import type { HetznerRoute, PublicBucket } from '../domain/hetzner-release.ts'
@@ -125,7 +125,7 @@ export async function provisionApp(
 		import('@pulumi/pulumi'),
 	])
 	const sdk = { cloudflare, random, tls, pulumi }
-	const managed = managedIn(await stack.exportStack())
+	const managed = await refreshMissingRoutes(stack, plan)
 	const routes = missingDnsRecords(plan.existingRoutes, managed)
 	if (routes.length)
 		await stack.import({ resources: routes, generateCode: false })
@@ -207,6 +207,26 @@ function databasePasswords(
 			).result,
 		]),
 	)
+}
+
+async function refreshMissingRoutes(
+	stack: Stack,
+	plan: AppProvision,
+): Promise<readonly string[]> {
+	const managed = managedIn(await stack.exportStack())
+	const target = managed.filter(urn =>
+		plan.routes.some(
+			({ hostname }) =>
+				!plan.existingRoutes.has(hostname) &&
+				urn.endsWith(`::${DNS_RECORD_TYPE}::${hostname}`),
+		),
+	)
+	if (!target.length) return managed
+	writeLog(
+		'Refresh DNS records missing from Cloudflare before provisioning routes',
+	)
+	await stack.refresh({ target })
+	return managedIn(await stack.exportStack())
 }
 
 function missingDnsRecords(
