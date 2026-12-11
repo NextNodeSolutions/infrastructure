@@ -8,6 +8,7 @@ import type { WorkerDeclaration } from './declaration.ts'
 import type { Standing } from './deploy-outputs.ts'
 import type { Verdict } from './deploy-selection.ts'
 import type { Deployable } from './deployable.ts'
+import type { Links } from './links.ts'
 import type { StandingOutcome } from './occasion.ts'
 
 export type PlanRow = {
@@ -91,6 +92,21 @@ export function renderProposal(plan: Plan, standing: Standing): string {
 
 export function renderRelease(plan: Plan): string {
 	return render(`Deploying \`${short(plan.commit)}\`.`, plan, [])
+}
+
+export function renderLinks(links: Links): string {
+	const rows = Object.entries(links).map(([name, address]) => [
+		`\`${name}\``,
+		address,
+	])
+	if (!rows.length) return ''
+	return [
+		'',
+		'Every Worker with code and every Hetzner service of this repository reads these addresses as variables.',
+		'',
+		...markdownTable(['Variable', 'Address'], rows),
+		'',
+	].join('\n')
 }
 
 export type Fact = readonly [label: string, value: string]

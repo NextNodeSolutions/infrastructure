@@ -14,6 +14,7 @@ import { planOutputs } from '../domain/deploy-outputs.ts'
 import {
 	NOT_A_PROPOSAL,
 	NOTHING_DECLARED,
+	renderLinks,
 	renderProposal,
 	STANDING_MISSING,
 } from '../domain/deploy-summary.ts'
@@ -93,5 +94,7 @@ export async function deployPlan(): Promise<void> {
 		`${event.owner}/${event.repository}`,
 		npmPackages,
 	)
-	writeSummary(setup ? `${plan}\n${setup}` : plan)
+	writeSummary(
+		(setup ? `${plan}\n${setup}` : plan) + renderLinks(surveyed.links),
+	)
 }

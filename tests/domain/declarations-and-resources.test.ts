@@ -487,6 +487,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					directory: 'packages/apps/web',
 					package: '@nn/web',
 					executor: 'pnpm',
+					siblings: [],
 				},
 				'DEPLOY',
 			),
@@ -496,6 +497,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 			directory: 'packages/apps/web',
 			package: '@nn/web',
 			executor: 'pnpm',
+			siblings: [],
 		})
 
 		expect(
@@ -506,6 +508,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					directory: '.',
 					package: '',
 					executor: 'single',
+					siblings: [],
 				},
 				'DEPLOY',
 			),
@@ -515,6 +518,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 			directory: '.',
 			package: '',
 			executor: 'single',
+			siblings: [],
 		})
 
 		for (const badDirectory of [

@@ -8,6 +8,7 @@ import { deployOutputs, NOTHING_TO_DEPLOY } from '../domain/deploy-outputs.ts'
 import {
 	NOT_STANDING,
 	NOTHING_DECLARED,
+	renderLinks,
 	renderRelease,
 } from '../domain/deploy-summary.ts'
 import { occasionOf } from '../domain/occasion.ts'
@@ -90,6 +91,9 @@ export async function deployDiscover(): Promise<void> {
 			deployables: rows
 				.filter(row => row.verdict.deploys)
 				.map(row => row.deployable),
+			declared: rows
+				.filter(({ deployable }) => deployable.kind !== 'package')
+				.map(({ deployable }) => deployable.directory),
 		}),
 	)
 	writeSummary(
@@ -97,6 +101,6 @@ export async function deployDiscover(): Promise<void> {
 			commit: event.headSha,
 			rows,
 			programRevision: await revisionAt(programRoot()),
-		}),
+		}) + renderLinks(surveyed.links),
 	)
 }

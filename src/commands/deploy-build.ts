@@ -9,7 +9,7 @@ import {
 	scratchDirectory,
 } from '../adapters/artifact-files.ts'
 import { readSubject } from '../adapters/checkout.ts'
-import { requiredVariable } from '../adapters/environment.ts'
+import { buildEnvironment, requiredVariable } from '../adapters/environment.ts'
 import { readPullRequestEvent } from '../adapters/event.ts'
 import { inGroup, writeSummary } from '../adapters/github.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
@@ -31,6 +31,7 @@ import {
 	stagedWorker,
 } from '../domain/deploy-summary.ts'
 import { declarationFile } from '../domain/deployable.ts'
+import { linksOf } from '../domain/links.ts'
 import { causeOf } from '../domain/refusal.ts'
 import { bundlingConfig } from '../domain/wrangler-config.ts'
 
@@ -69,16 +70,25 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 	const artifact = artifactDirectory(project)
 	const root = programRoot()
 	await installDependencies(root, installProfileOf(entry.kind, 'build'))
-	const subject = await readSubject(
-		project,
-		readPullRequestEvent().repository,
-		entry.directory,
-	)
+	const { repository } = readPullRequestEvent()
+	const declared = (directory: string): ReturnType<typeof readSubject> =>
+		readSubject(project, repository, directory)
+	const subject = await declared(entry.directory)
 	if (subject.declaration.kind !== 'hetzner') {
 		await inGroup('Install dependencies', () => stream(INSTALL, project))
 		await runInOrder(
 			deployableBuild(entry, subject.manifest.scripts),
 			project,
+			subject.declaration.kind === 'worker'
+				? buildEnvironment(
+						linksOf([
+							subject,
+							...(await Promise.all(
+								entry.siblings.map(declared),
+							)),
+						]),
+					)
+				: undefined,
 		)
 	}
 	const staging = {
