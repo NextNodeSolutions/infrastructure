@@ -9,7 +9,6 @@ import {
 } from '../domain/hetzner-platform.ts'
 
 import { maskSecret } from './github.ts'
-import { recoverMissingCanary } from './hetzner-recovery.ts'
 import { fieldsOf, isSuccess, send } from './http.ts'
 import { openStack } from './pulumi.ts'
 import { serverJoinKey } from './tailscale-keys.ts'
@@ -17,7 +16,6 @@ import { serverJoinKey } from './tailscale-keys.ts'
 import type * as HCloud from '@pulumi/hcloud'
 import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
 import type { HetznerCredentials } from '../domain/platform.ts'
-import type { Reply } from './http.ts'
 import type { StackConfiguration } from './pulumi.ts'
 
 const CHALLENGE_LENGTH = 48
@@ -39,24 +37,15 @@ export type Provision = StackConfiguration & {
 	readonly hostProgram: string
 }
 
-function readHetzner(configuration: Provision, path: string): Promise<Reply> {
-	return send({
-		method: 'GET',
-		url: `${API}/${path}`,
-		headers: {
-			authorization: `Bearer ${configuration.credentials.hetznerToken}`,
-		},
-	})
-}
-
 async function matchingServer(
 	configuration: Provision,
 ): Promise<ReturnType<typeof decode.record> | undefined> {
-	const { assignment } = configuration
-	const reply = await readHetzner(
-		configuration,
-		`servers?name=${encodeURIComponent(assignment.name)}`,
-	)
+	const { assignment, credentials } = configuration
+	const reply = await send({
+		method: 'GET',
+		url: `${API}/servers?name=${encodeURIComponent(assignment.name)}`,
+		headers: { authorization: `Bearer ${credentials.hetznerToken}` },
+	})
 	if (!isSuccess(reply))
 		throw new Error(
 			`Hetzner refused to look up VPS ${assignment.id} (HTTP ${reply.status})`,
@@ -127,21 +116,11 @@ export async function provisionVps(configuration: Provision): Promise<Vps> {
 	])
 	const outputs = await stack.outputs()
 	const existing = await matchingServer(configuration)
-	const recordedId: unknown = outputs.serverId?.value
-	if (
-		outputs.serverId &&
-		(existing ||
-			!(await recoverMissingCanary(
-				assignment.id,
-				recordedId,
-				stack,
-				path => readHetzner(configuration, path),
-			)))
-	)
+	if (outputs.serverId)
 		return decodeVps(
 			configuration,
 			existing,
-			recordedId,
+			outputs.serverId.value,
 			outputs.challenge?.value,
 		)
 	if (existing)
