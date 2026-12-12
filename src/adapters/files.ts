@@ -10,6 +10,11 @@ export function hasFile(path: string): boolean {
 	return existsSync(path)
 }
 
+export function readOptionalFile(path: string): string | undefined {
+	if (!hasFile(path)) return undefined
+	return readFileSync(path, 'utf8')
+}
+
 export function fileHasLine(path: string, line: string): boolean {
 	return (
 		hasFile(path) &&

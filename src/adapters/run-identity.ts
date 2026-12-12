@@ -5,7 +5,7 @@ import { maskSecret } from './github.ts'
 import { fieldsOf, isSuccess, messageOf, send } from './http.ts'
 
 // What GitHub gives a job to ask for a token that names the run: its repository, its
-// workflow, its event and the branches of its pull request. Whoever holds it can ask for
+// workflow, the workflow it called, its event and its branch. Whoever holds it can ask for
 // a token any service would admit, so the program keeps it and no tool it starts gets it.
 export type RunIdentity = {
 	readonly url: string

@@ -1,5 +1,5 @@
 import { requiredVariable } from '../adapters/environment.ts'
-import { readPullRequestEvent } from '../adapters/event.ts'
+import { readPushEvent } from '../adapters/event.ts'
 import { takeGitHub } from '../adapters/github-api.ts'
 import { writeOutputs } from '../adapters/github.ts'
 import { dropRunIdentity } from '../adapters/run-identity.ts'
@@ -9,11 +9,11 @@ import { prepareRelease } from './deploy-job.ts'
 import { assignedTarget, refuseUnexpectedImages } from './hetzner-job.ts'
 
 // Runs inside the Release job before any OIDC credential is used (including Tailscale):
-// proves this is the same-repo standing pull request at the live default-branch tip,
+// proves this run follows a push to the default branch and holds its live tip,
 // verifies the committed declaration and checks the artifact contains only plain files.
 export async function deployVerify(): Promise<void> {
 	const workspace = requiredVariable('GITHUB_WORKSPACE')
-	const event = readPullRequestEvent()
+	const event = readPushEvent()
 	const api = takeGitHub(event)
 	dropRunIdentity()
 	const { root, subject, artifact } = await prepareRelease(

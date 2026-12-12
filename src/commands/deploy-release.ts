@@ -1,5 +1,5 @@
 import { requiredVariable } from '../adapters/environment.ts'
-import { readPullRequestEvent } from '../adapters/event.ts'
+import { readPushEvent } from '../adapters/event.ts'
 import { takeGitHub } from '../adapters/github-api.ts'
 import {
 	createDeployment,
@@ -26,10 +26,10 @@ import type { DeployTarget } from './deploy-job.ts'
 // The job that holds the credentials. It runs nothing of the project and checks out
 // nothing of it: it takes the directory it is asked to release as a request, reads that
 // directory's declaration from the commit through the API, and uploads the files the
-// build left. It releases the standing pull request and refuses every other.
+// build left. It releases a push to the default branch and refuses every other.
 export async function deployRelease(): Promise<void> {
 	const workspace = requiredVariable('GITHUB_WORKSPACE')
-	const event = readPullRequestEvent()
+	const event = readPushEvent()
 	const api = takeGitHub(event)
 	const identity = takeRunIdentity()
 	const vault = takeVaultConfig()

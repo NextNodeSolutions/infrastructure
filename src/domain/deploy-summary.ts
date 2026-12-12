@@ -1,15 +1,15 @@
+import { DEPLOY_CALLER } from './deploy-caller.ts'
 import { short } from './deploy-selection.ts'
 import { markdownTable } from './markdown-table.ts'
-import { DEPLOYMENTS_BRANCH } from './occasion.ts'
+import { DEPLOY_WORKFLOW_PATH } from './platform.ts'
 import { causeOf } from './refusal.ts'
 import { ReleaseFailure } from './release-failure.ts'
 
 import type { WorkerDeclaration } from './declaration.ts'
-import type { Standing } from './deploy-outputs.ts'
+import type { CallerState } from './deploy-caller.ts'
 import type { Verdict } from './deploy-selection.ts'
 import type { Deployable } from './deployable.ts'
 import type { Links } from './links.ts'
-import type { StandingOutcome } from './occasion.ts'
 
 export type PlanRow = {
 	readonly deployable: Deployable
@@ -25,42 +25,13 @@ export type Plan = {
 export const NOTHING_DECLARED =
 	'Nothing to deploy: the repository holds no nextnode.toml.\n'
 
-export const NOT_STANDING =
-	'Nothing to deploy: only the standing pull request deploys.\n'
+export const NOT_DEFAULT_BRANCH =
+	'Nothing to deploy: only a push to the default branch deploys.\n'
 
 export const NOT_A_PROPOSAL =
 	'Nothing to plan: only a pull request into the default branch proposes a deployment.\n'
 
-// Nothing runs when a merge lands while the standing pull request is closed, so the
-// first proposal that finds it missing says so where a reviewer looks.
-export const STANDING_MISSING =
-	'The standing pull request is missing, so a merge deploys nothing: this run opens it again. Merges that landed without it are deployed by the next one.'
-
-export const NOT_OPENED_BY_A_PERSON =
-	'Only a pull request that a person opened in this repository, into its default branch, opens the standing pull request.\n'
-
-export function renderStandingOutcome(
-	outcome: StandingOutcome,
-	defaultBranch: string,
-): string {
-	const head = `\`${defaultBranch}\``
-	const base = `\`${DEPLOYMENTS_BRANCH}\``
-	const notes: Record<StandingOutcome, string> = {
-		open: 'The standing pull request is open: nothing to do.',
-		'single commit': `${head} has a single commit, so nothing can stand behind it yet. The next pull request opens the standing one.`,
-		'nothing between': `${head} holds no commit that ${base} lacks, so GitHub opens no pull request between them yet. The next pull request opens it.`,
-		opened: `Opened the standing pull request from ${head} into ${base}. Merges into ${head} deploy from now on.`,
-	}
-	return `${notes[outcome]}\n`
-}
-
-const STANDING_NOTES: Record<Standing, readonly string[]> = {
-	open: ['The standing pull request is open: a merge deploys.', ''],
-	missing: [STANDING_MISSING, ''],
-	'not looked for': [],
-}
-
-function render(heading: string, plan: Plan, notes: readonly string[]): string {
+function render(heading: string, plan: Plan): string {
 	const rows = plan.rows.map(({ deployable, verdict }) => [
 		`\`${deployable.name}\``,
 		deployable.kind,
@@ -76,22 +47,45 @@ function render(heading: string, plan: Plan, notes: readonly string[]): string {
 			rows,
 		),
 		'',
-		...notes,
 		`Deploy program at \`${plan.programRevision}\`.`,
 		'',
 	].join('\n')
 }
 
-export function renderProposal(plan: Plan, standing: Standing): string {
+export function renderProposal(plan: Plan): string {
 	return render(
 		`Plan for \`${short(plan.commit)}\`: what a merge of this pull request deploys.`,
 		plan,
-		STANDING_NOTES[standing],
 	)
 }
 
 export function renderRelease(plan: Plan): string {
-	return render(`Deploying \`${short(plan.commit)}\`.`, plan, [])
+	return render(`Deploying \`${short(plan.commit)}\`.`, plan)
+}
+
+const CALLER_PROBLEMS: Record<Exclude<CallerState, 'in place'>, string> = {
+	missing: 'is missing',
+	changed: 'differs from the platform caller',
+}
+
+export function callerRefusal(state: Exclude<CallerState, 'in place'>): string {
+	return `this file ${CALLER_PROBLEMS[state]}. A repository that declares a deployable deploys through it, written exactly as the Deploy plan summary shows`
+}
+
+// What a repository that declares a deployable writes in its deploy.yml, byte for byte.
+export function renderCallerFix(
+	state: Exclude<CallerState, 'in place'>,
+): string {
+	return [
+		`### \`${DEPLOY_WORKFLOW_PATH}\` ${CALLER_PROBLEMS[state]}`,
+		'',
+		`A push to the default branch deploys through this file, and Deploy plan refuses any other content. Write it exactly as below; the standards' formatter keeps it as it is.`,
+		'',
+		'```yaml',
+		DEPLOY_CALLER.trimEnd(),
+		'```',
+		'',
+	].join('\n')
 }
 
 export function renderLinks(links: Links): string {

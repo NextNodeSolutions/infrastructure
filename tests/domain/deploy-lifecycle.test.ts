@@ -15,7 +15,6 @@ import {
 import {
 	deployOutputs,
 	NOTHING_TO_DEPLOY,
-	planOutputs,
 	verifyOutputs,
 } from '../../src/domain/deploy-outputs.ts'
 import {
@@ -30,17 +29,9 @@ import {
 	renderProposal,
 	renderRelease,
 	renderReleased,
-	renderStandingOutcome,
 	stagedWorker,
 } from '../../src/domain/deploy-summary.ts'
 import { markdownTable } from '../../src/domain/markdown-table.ts'
-import {
-	DEPLOYMENTS_BRANCH,
-	occasionOf,
-	opensStanding,
-	refuseUnlessStanding,
-	standingPullRequest,
-} from '../../src/domain/occasion.ts'
 import {
 	decodeVaultConfig,
 	isTailnetPeer,
@@ -63,84 +54,12 @@ import {
 } from '../../src/domain/release-policy.ts'
 import { runIdIn, runUrl } from '../../src/domain/run.ts'
 
-import type { PullRequestEvent } from '../../src/domain/occasion.ts'
 import type {
 	AttemptedRelease,
 	HealthFailure,
 	RollbackOutcome,
 	ServingRevision,
 } from '../../src/domain/release-policy.ts'
-
-const BASE_EVENT: PullRequestEvent = {
-	owner: 'NextNodeSolutions',
-	repository: 'demo',
-	repositoryId: '999',
-	visibility: 'private',
-	defaultBranch: 'main',
-	number: 1,
-	baseRef: 'main',
-	headRef: 'feat/x',
-	headSha: 'abcdef1234567890',
-	origin: 'this repository',
-	sender: 'walid-mos',
-}
-
-describe('occasion and standing pull request rules', () => {
-	it('classifies proposals, standing releases, elsewhere branches, and refuses non-default PRs into deployments', () => {
-		expect(occasionOf(BASE_EVENT)).toBe('proposal')
-		expect(opensStanding(BASE_EVENT)).toBe(true)
-
-		const standing: PullRequestEvent = {
-			...BASE_EVENT,
-			baseRef: DEPLOYMENTS_BRANCH,
-			headRef: 'main',
-		}
-		expect(occasionOf(standing)).toBe('release')
-		expect(() => refuseUnlessStanding(standing)).not.toThrow()
-		expect(opensStanding(standing)).toBe(false)
-
-		const elsewhere: PullRequestEvent = {
-			...BASE_EVENT,
-			baseRef: 'develop',
-		}
-		expect(occasionOf(elsewhere)).toBe('elsewhere')
-		expect(() => refuseUnlessStanding(elsewhere)).toThrow(
-			/Only the standing/,
-		)
-		expect(() => refuseUnlessStanding(BASE_EVENT)).toThrow(
-			/Only the standing/,
-		)
-
-		// A fork or non-default branch targeting deployments must be rejected outright.
-		expect(() =>
-			occasionOf({
-				...BASE_EVENT,
-				baseRef: DEPLOYMENTS_BRANCH,
-				headRef: 'feat/sneak',
-			}),
-		).toThrow(/Only main deploys/)
-		expect(() =>
-			occasionOf({
-				...BASE_EVENT,
-				baseRef: DEPLOYMENTS_BRANCH,
-				headRef: 'main',
-				origin: 'a fork',
-			}),
-		).toThrow(/Only main deploys/)
-
-		// Forks and dependabot[bot] cannot open the standing PR.
-		expect(opensStanding({ ...BASE_EVENT, origin: 'a fork' })).toBe(false)
-		expect(
-			opensStanding({ ...BASE_EVENT, sender: 'dependabot[bot]' }),
-		).toBe(false)
-
-		expect(standingPullRequest(BASE_EVENT)).toMatchObject({
-			base: DEPLOYMENTS_BRANCH,
-			head: 'main',
-			title: 'Deployments of main',
-		})
-	})
-})
 
 describe('deploy selection, commands, outputs, and summaries', () => {
 	const deployable = {
@@ -383,11 +302,8 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 		})
 	})
 
-	it('formats outputs, tables, standing outcomes, and job summaries', () => {
+	it('formats outputs, tables, and job summaries', () => {
 		expect(NOTHING_TO_DEPLOY).toEqual({ node: '', builds: '[]' })
-		expect(planOutputs('missing')).toEqual({ anchor: 'true' })
-		expect(planOutputs('open')).toEqual({ anchor: '' })
-		expect(planOutputs('not looked for')).toEqual({ anchor: '' })
 		expect(verifyOutputs('/tmp/prog', 'worker')).toEqual({
 			program: '/tmp/prog',
 			vault: 'true',
@@ -418,17 +334,6 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			'| 1 | 2 |',
 		])
 
-		expect(renderStandingOutcome('opened', 'main')).toContain(
-			'`deployments`',
-		)
-		expect(renderStandingOutcome('single commit', 'main')).toContain(
-			'single commit',
-		)
-		expect(renderStandingOutcome('nothing between', 'main')).toContain(
-			'holds no commit',
-		)
-		expect(renderStandingOutcome('open', 'main')).toContain('nothing to do')
-
 		const skippedDeployable = {
 			name: 'demo-api',
 			kind: 'hetzner' as const,
@@ -449,8 +354,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			],
 			programRevision: '9988776',
 		}
-		const proposal = renderProposal(plan, 'missing')
-		expect(proposal).toContain('standing pull request is missing')
+		const proposal = renderProposal(plan)
 		expect(proposal).toContain(
 			'| `demo-web` | worker | `apps/web` | yes | never deployed |',
 		)
