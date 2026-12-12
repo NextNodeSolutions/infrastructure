@@ -10,7 +10,7 @@ import {
 } from '../adapters/artifact-files.ts'
 import { readSubjectFor, readSubjects } from '../adapters/checkout.ts'
 import { buildEnvironment, requiredVariable } from '../adapters/environment.ts'
-import { readPushEvent } from '../adapters/event.ts'
+import { readWorkflowEvent } from '../adapters/event.ts'
 import { inGroup, writeSummary } from '../adapters/github.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
 import { installDependencies } from '../adapters/program-install.ts'
@@ -35,7 +35,11 @@ import { linksOf } from '../domain/links.ts'
 import { causeOf } from '../domain/refusal.ts'
 import { bundlingConfig } from '../domain/wrangler-config.ts'
 
-import { artifactDirectory, requestedDeployable } from './deploy-job.ts'
+import {
+	artifactDirectory,
+	isNpmWorkflow,
+	requestedDeployable,
+} from './deploy-job.ts'
 
 import type {
 	Declaration,
@@ -70,7 +74,7 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 	const artifact = artifactDirectory(project)
 	const root = programRoot()
 	await installDependencies(root, installProfileOf(entry.kind, 'build'))
-	const { repository } = readPushEvent()
+	const { repository } = readWorkflowEvent(isNpmWorkflow())
 	const subject = await readSubjectFor(
 		project,
 		repository,

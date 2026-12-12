@@ -1,5 +1,5 @@
 import { requiredVariable } from '../adapters/environment.ts'
-import { readPushEvent } from '../adapters/event.ts'
+import { readWorkflowEvent } from '../adapters/event.ts'
 import { revisionAt } from '../adapters/git.ts'
 import { takeGitHub } from '../adapters/github-api.ts'
 import { writeOutputs, writeSummary } from '../adapters/github.ts'
@@ -12,13 +12,14 @@ import {
 	renderLinksByEnvironment,
 	renderRelease,
 } from '../domain/deploy-summary.ts'
-import { deploys } from '../domain/occasion.ts'
+import { deploys, gateReason } from '../domain/occasion.ts'
 
 import { isNpmWorkflow } from './deploy-job.ts'
 import { survey } from './deploy-survey.ts'
 
 import type { PlanRow } from '../domain/deploy-summary.ts'
 import type { Deployable } from '../domain/deployable.ts'
+import type { DeployEvent } from '../domain/occasion.ts'
 
 // The repository's deploy.yml calls both workflows on every push: each deploys its kinds.
 type DeployRoute = 'release workflow' | 'npm workflow'
@@ -43,15 +44,36 @@ const ROUTED_ELSEWHERE: Record<
 function routeRows(
 	rows: readonly PlanRow[],
 	route: DeployRoute,
+	event: DeployEvent,
 ): readonly PlanRow[] {
 	return rows.map(row => {
-		const reason = ROUTED_ELSEWHERE[route][row.deployable.kind]
-		if (reason === undefined) return row
+		const routed = ROUTED_ELSEWHERE[route][row.deployable.kind]
+		if (routed) {
+			return {
+				deployable: row.deployable,
+				verdict: { deploys: false, reason: routed },
+			}
+		}
+		const gated = gateReason(event, row.deployable)
+		const keepRow =
+			!gated ||
+			(!row.verdict.deploys && event.trigger !== 'workflow_dispatch')
+		if (keepRow) return row
 		return {
 			deployable: row.deployable,
-			verdict: { deploys: false, reason },
+			verdict: { deploys: false, reason: gated },
 		}
 	})
+}
+
+function appDirectories(rows: readonly PlanRow[]): readonly string[] {
+	return [
+		...new Set(
+			rows
+				.filter(({ deployable }) => deployable.kind !== 'package')
+				.map(({ deployable }) => deployable.directory),
+		),
+	]
 }
 
 function nothing(summary: string): void {
@@ -65,22 +87,16 @@ function nothing(summary: string): void {
 // default one asks for nothing, so the run ends green with no build and no release.
 export async function deployDiscover(): Promise<void> {
 	const project = requiredVariable('GITHUB_WORKSPACE')
-	const event = readPushEvent()
-	const api = takeGitHub(event)
-	if (!deploys(event)) {
-		nothing(NOT_DEFAULT_BRANCH)
-		return
-	}
-	const surveyed = await survey(project, event, api)
-	if (!surveyed) {
-		nothing(NOTHING_DECLARED)
-		return
-	}
-	const { checkout } = surveyed
 	const npmWorkflow = isNpmWorkflow()
+	const event = readWorkflowEvent(npmWorkflow)
+	const api = takeGitHub(event)
+	if (!deploys(event)) return nothing(NOT_DEFAULT_BRANCH)
+	const surveyed = await survey(project, event, api)
+	if (!surveyed) return nothing(NOTHING_DECLARED)
 	const rows = routeRows(
 		surveyed.rows,
 		npmWorkflow ? 'npm workflow' : 'release workflow',
+		event,
 	)
 	if (npmWorkflow) {
 		const packages = rows
@@ -88,21 +104,14 @@ export async function deployDiscover(): Promise<void> {
 			.map(row => row.deployable.package)
 		writeOutputs({ packages: JSON.stringify(packages) })
 	}
-	const declaredDirectories = [
-		...new Set(
-			rows
-				.filter(({ deployable }) => deployable.kind !== 'package')
-				.map(({ deployable }) => deployable.directory),
-		),
-	]
 	writeOutputs(
 		deployOutputs({
-			toolchain: checkout.toolchain,
-			executor: checkout.executor,
+			toolchain: surveyed.checkout.toolchain,
+			executor: surveyed.checkout.executor,
 			deployables: rows
 				.filter(row => row.verdict.deploys)
 				.map(row => row.deployable),
-			declared: declaredDirectories,
+			declared: appDirectories(rows),
 		}),
 	)
 	writeSummary(

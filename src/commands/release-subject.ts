@@ -8,7 +8,7 @@ import { linked, linksOf } from '../domain/links.ts'
 import type { Account } from '../adapters/cloudflare-api.ts'
 import type { GitHub } from '../adapters/github-api.ts'
 import type { Deployable, DeployEntry } from '../domain/deployable.ts'
-import type { PushEvent } from '../domain/occasion.ts'
+import type { DeployEvent } from '../domain/occasion.ts'
 import type { ServingRevision } from '../domain/release-policy.ts'
 import type { Subject } from '../domain/subject.ts'
 
@@ -48,7 +48,7 @@ async function committedWorkerHealthPath(
 }
 
 export async function restoredWorkerHealthPath(
-	{ api, event }: { readonly api: GitHub; readonly event: PushEvent },
+	{ api, event }: { readonly api: GitHub; readonly event: DeployEvent },
 	account: Account,
 	expected: Deployable,
 	revision: ServingRevision,
@@ -83,7 +83,7 @@ export async function restoredWorkerHealthPath(
 // declares in the sibling directories for that same environment.
 export async function committedSubject(
 	api: GitHub,
-	event: PushEvent,
+	event: DeployEvent,
 	requested: DeployEntry,
 ): Promise<Subject> {
 	const { directory } = requested

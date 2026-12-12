@@ -1,6 +1,11 @@
 export const DEPLOY_ENVIRONMENTS = ['dev', 'staging', 'production'] as const
 export type DeployEnvironment = (typeof DEPLOY_ENVIRONMENTS)[number]
 
+// Environments selectable through workflow_dispatch (staging first so production is never
+// the accidental default in the GitHub Actions dropdown).
+export const DISPATCH_ENVIRONMENTS = ['staging', 'production'] as const
+export type DispatchEnvironment = (typeof DISPATCH_ENVIRONMENTS)[number]
+
 // Production keeps the bare deployable name, so non-production environments take their
 // own suffix and rename nothing that already serves.
 export const PRODUCTION: DeployEnvironment = 'production'
@@ -104,26 +109,23 @@ export function serverTagsFor(
 export type EnvironmentSetupEntry = {
 	readonly environment: DeployEnvironment
 	readonly githubEnvironment: GitHubEnvironment
-	readonly requiresReviewers: boolean
 }
 
 export function environmentSetupPlan(
 	targets: readonly {
 		readonly environment: DeployEnvironment | undefined
-		readonly approval: boolean
 	}[],
 ): readonly EnvironmentSetupEntry[] {
 	return DEPLOY_ENVIRONMENTS.flatMap(environment => {
-		const matching = targets.filter(
+		const hasTarget = targets.some(
 			target => target.environment === environment,
 		)
-		if (!matching.length) return []
+		if (!hasTarget) return []
 		return [
 			{
 				environment,
 				githubEnvironment:
 					ENVIRONMENT_SPECS[environment].githubEnvironment,
-				requiresReviewers: matching.some(target => target.approval),
 			},
 		]
 	})

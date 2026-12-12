@@ -66,6 +66,10 @@ function callsReleaseWorkflow(run: Fields): boolean {
 		)
 }
 
+function isDeployRunEvent(event: unknown): boolean {
+	return event === 'push' || event === 'workflow_dispatch'
+}
+
 async function wasReleasedByPipeline(
 	api: GitHub,
 	proof: ReleaseProof,
@@ -77,7 +81,7 @@ async function wasReleasedByPipeline(
 	if (!isSuccess(reply)) throw refusedBy(reply, 'verify a release run')
 	const run = fieldsOf(reply, 'release run')
 	if (
-		run.event !== 'push' ||
+		!isDeployRunEvent(run.event) ||
 		run.path !== DEPLOY_WORKFLOW_PATH ||
 		run.head_branch !== DEPLOY_BRANCH ||
 		run.head_sha !== proof.commit ||

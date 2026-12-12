@@ -2,7 +2,7 @@ import { DEPLOY_CALLER } from './deploy-caller.ts'
 import { short } from './deploy-selection.ts'
 import { DEPLOY_ENVIRONMENTS } from './environment.ts'
 import { markdownTable } from './markdown-table.ts'
-import { DEPLOY_WORKFLOW_PATH, ENVIRONMENTS_SETUP } from './platform.ts'
+import { DEPLOY_WORKFLOW_PATH } from './platform.ts'
 import { causeOf } from './refusal.ts'
 import { ReleaseFailure } from './release-failure.ts'
 
@@ -10,7 +10,6 @@ import type { WorkerDeclaration } from './declaration.ts'
 import type { CallerState } from './deploy-caller.ts'
 import type { Verdict } from './deploy-selection.ts'
 import type { Deployable } from './deployable.ts'
-import type { GitHubEnvironment } from './environment.ts'
 import type { Links, LinksByEnvironment } from './links.ts'
 
 export type PlanRow = {
@@ -28,7 +27,7 @@ export const NOTHING_DECLARED =
 	'Nothing to deploy: the repository holds no nextnode.toml.\n'
 
 export const NOT_DEFAULT_BRANCH =
-	'Nothing to deploy: only a push to the default branch deploys.\n'
+	'Nothing to deploy: only runs on the default branch deploy.\n'
 
 export const NOT_A_PROPOSAL =
 	'Nothing to plan: only a pull request into the default branch proposes a deployment.\n'
@@ -100,25 +99,6 @@ export function renderCallerFix(
 		'```yaml',
 		DEPLOY_CALLER.trimEnd(),
 		'```',
-		'',
-	].join('\n')
-}
-
-export function renderEnvironmentProtectionFix(
-	repository: string,
-	missing: readonly GitHubEnvironment[],
-): string {
-	const list = missing.map(name => `\`${name}\``).join(', ')
-	return [
-		`### Missing approval reviewers on GitHub environments: ${list}`,
-		'',
-		`Each gated environment must have required reviewers configured in GitHub before deploying. Run:`,
-		'',
-		'```sh',
-		`${ENVIRONMENTS_SETUP} <checkout of ${repository}>`,
-		'```',
-		'',
-		`Or configure required reviewers directly at https://github.com/${repository}/settings/environments.`,
 		'',
 	].join('\n')
 }
