@@ -7,6 +7,7 @@ import { writeLog } from './github.ts'
 import { decodeResources } from './pulumi-hetzner-output.ts'
 import {
 	bucketAccessOf,
+	missingBucketUrns,
 	missingTokenUrns,
 	objectStorage,
 	preserveStorageUntilHealthy,
@@ -232,11 +233,12 @@ async function refreshMissingResources(
 	)
 	const target = [
 		...missingRoutes,
+		...missingBucketUrns(plan.buckets, plan.retained.buckets, managed),
 		...(await missingTokenUrns(account, resources)),
 	]
 	if (!target.length) return managed
 	writeLog(
-		'Refresh DNS records and R2 tokens missing from Cloudflare before provisioning',
+		'Refresh DNS records, R2 buckets and tokens missing from Cloudflare before provisioning',
 	)
 	await stack.refresh({ target })
 	return managedIn(await stack.exportStack())

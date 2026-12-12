@@ -70,6 +70,21 @@ export function bucketAccessOf(
 		})
 }
 
+export function missingBucketUrns(
+	buckets: readonly NamedResource[],
+	existing: readonly NamedResource[],
+	managed: readonly string[],
+): readonly string[] {
+	const present = new Set(existing.map(bucket => bucket.binding))
+	return managed.filter(urn =>
+		buckets.some(
+			({ binding }) =>
+				!present.has(binding) &&
+				urn.endsWith(`::${BUCKET_TYPE}::${binding}`),
+		),
+	)
+}
+
 export async function missingTokenUrns(
 	account: Account,
 	resources: readonly ManagedResource[],
