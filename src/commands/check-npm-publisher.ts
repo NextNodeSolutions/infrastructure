@@ -1,10 +1,10 @@
 import { jsonVariable } from '../adapters/environment.ts'
-import { readPullRequestEvent } from '../adapters/event.ts'
+import { readPushEvent } from '../adapters/event.ts'
 import { annotateError, writeSummary } from '../adapters/github.ts'
 import { publishToken } from '../adapters/npm.ts'
 import { takeRunIdentity } from '../adapters/run-identity.ts'
 import { markdownTable } from '../domain/markdown-table.ts'
-import { refuseUnlessStanding } from '../domain/occasion.ts'
+import { refuseUnlessDeploying } from '../domain/occasion.ts'
 import { DEPLOY_WORKFLOW_FILE, NPM_PACKAGE_PAGE } from '../domain/platform.ts'
 import { causeOf } from '../domain/refusal.ts'
 
@@ -22,8 +22,8 @@ function packageNames(): readonly string[] {
 }
 
 export async function checkNpmPublisher(): Promise<void> {
-	const event = readPullRequestEvent()
-	refuseUnlessStanding(event)
+	const event = readPushEvent()
+	refuseUnlessDeploying(event)
 	const identity = takeRunIdentity()
 	const results = await Promise.all(
 		packageNames().map(async name => {

@@ -15,7 +15,7 @@ import { publishesToNpm } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderFailure } from '../domain/deploy-summary.ts'
 import { decodeDeployEntry } from '../domain/deployable.ts'
-import { refuseUnlessStanding } from '../domain/occasion.ts'
+import { refuseUnlessDeploying } from '../domain/occasion.ts'
 import { DEPLOY_WORKFLOW_PATH, NPM_WORKFLOW } from '../domain/platform.ts'
 
 import { committedSubject } from './release-subject.ts'
@@ -26,7 +26,7 @@ import type { RawAppVault } from '../adapters/vault.ts'
 import type { Declaration } from '../domain/declaration.ts'
 import type { InstallProfile } from '../domain/deploy-commands.ts'
 import type { DeployEntry } from '../domain/deployable.ts'
-import type { PullRequestEvent } from '../domain/occasion.ts'
+import type { PushEvent } from '../domain/occasion.ts'
 import type { RawVaultConfig } from '../domain/platform.ts'
 import type { Subject } from '../domain/subject.ts'
 
@@ -35,7 +35,7 @@ const ARTIFACT_DIRECTORY = 'ARTIFACT'
 
 export type ReleaseContext = {
 	readonly api: GitHub
-	readonly event: PullRequestEvent
+	readonly event: PushEvent
 	readonly root: string
 	readonly artifact: string
 	readonly identity: RunIdentity
@@ -98,11 +98,11 @@ async function refuseStale(
 // no credential stays in process.env when dependencies are installed.
 export async function prepareRelease(
 	api: GitHub,
-	event: PullRequestEvent,
+	event: PushEvent,
 	workspace: string,
 	profileFor: (kind: Declaration['kind']) => InstallProfile,
 ): Promise<PreparedRelease> {
-	refuseUnlessStanding(event)
+	refuseUnlessDeploying(event)
 	const requested = requestedDeployable()
 	const root = programRoot()
 	const target = { name: requested.name, commit: event.headSha }

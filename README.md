@@ -47,7 +47,7 @@ stateDiagram-v2
     state "Refused, nothing changed" as Refused
     state "Failed, the last success stays the baseline" as Failed
     [*] --> Merged: a pull request merges into the default branch
-    Merged --> Discover: the standing pull request moves
+    Merged --> Discover: the push runs the repository's deploy.yml
     Discover --> Done: no nextnode.toml, or nothing changed since the last deployment
     Discover --> Refused: a nextnode.toml is invalid
     Discover --> Build: at least one deployable to deploy
@@ -69,13 +69,13 @@ stateDiagram-v2
     Refused --> [*]
 ```
 
-1. A merge moves the head of the **standing pull request**, which each repository keeps open from its default branch into `deployments`, a locked branch that never moves. The `Deploy` ruleset triggers on that pull request, and a package repository's `.github/workflows/deploy.yml` calls `publish-npm.yml` on the same event.
+1. A merge pushes to the default branch, which runs the repository's `.github/workflows/deploy.yml`: the one workflow file a repository that deploys carries, written by the program and calling this repository's `deploy.yml` and `publish-npm.yml`.
 2. **Discover** reads each `nextnode.toml`, compares Workers against their last verified successful GitHub deployment, and checks npm for each declared package version. Its summary explains every decision.
 3. **Build** installs, builds, and bundles or packs each selected deployable on its own runner and uploads plain files.
-4. **Release** verifies the standing pull request, live default-branch tip, committed declaration, and plain-file artifact before requesting any credential. For a Worker, it reserves resource names, provisions missing D1 databases and R2 buckets, applies migrations, uploads the bundle, verifies production health, and rolls back automatically if health fails. For an npm package, it verifies the packed tarball, exchanges GitHub OIDC identity for a single-package npm token, signs Sigstore provenance for public repositories, and publishes. It is the only job that deploys and it runs nothing of the project.
+4. **Release** verifies the push to the default branch, its live tip, committed declaration, and plain-file artifact before requesting any credential. For a Worker, it reserves resource names, provisions missing D1 databases and R2 buckets, applies migrations, uploads the bundle, verifies production health, and rolls back automatically if health fails. For an npm package, it verifies the packed tarball, exchanges GitHub OIDC identity for a single-package npm token, signs Sigstore provenance for public repositories, and publishes. It is the only job that deploys and it runs nothing of the project.
 5. Each deployable's GitHub environment records what serves with its URL. Failures keep the last successful deployment as the baseline so the next run catches up.
 
-On pull requests into the default branch, `Deploy plan` previews the same selection before merge and opens the standing pull request when missing. The full deployment lifecycle, trust boundaries, and failure handling are in [docs/deployment.md](docs/deployment.md).
+On pull requests into the default branch, `Deploy plan` previews the same selection before merge and refuses a `deploy.yml` that differs from the platform's caller. The full deployment lifecycle, trust boundaries, and failure handling are in [docs/deployment.md](docs/deployment.md).
 
 ## What a project declares
 
@@ -131,26 +131,25 @@ Worker keys follow Wrangler's schema, so the same file works for local developme
 
 ## Quickstart
 
-Most project repositories keep no `.github/workflows/` files at all; only repositories publishing npm packages add `.github/workflows/deploy.yml` calling `publish-npm.yml`.
+A project repository keeps no `.github/workflows/` file of its own: a repository that deploys carries the platform's `.github/workflows/deploy.yml` alone.
 
 ### Project repository
 
 1. Declare `packageManager` (`pnpm@X.Y.Z`), `engines.node` (a major Node strips types on; see [src/domain/toolchain.ts](src/domain/toolchain.ts)), and the desired check and `build` `scripts` in the root `package.json`.
-2. To deploy, add `nextnode.toml` at the repository root (single package) or beside each deployable workspace package's `package.json`. Production is the only CI environment. See [docs/nextnode-toml.md](docs/nextnode-toml.md).
-3. For npm packages, set the package `repository` field, add `.github/workflows/deploy.yml` calling `NextNodeSolutions/infrastructure/.github/workflows/publish-npm.yml@main` on `pull_request`, and run `pnpm setup-npm <path-to-project-checkout>` from a checkout of this repository with dependencies installed before the first publishing merge. See [docs/deployment.md](docs/deployment.md#setting-up-npm).
+2. To deploy, add `nextnode.toml` at the repository root (single package) or beside each deployable workspace package's `package.json`, and `.github/workflows/deploy.yml` with the exact text the `Deploy plan` summary shows. Production is the only CI environment. See [docs/nextnode-toml.md](docs/nextnode-toml.md) and [docs/deployment.md](docs/deployment.md#per-repository).
+3. For npm packages, set the package `repository` field and run `pnpm setup-npm <path-to-project-checkout>` from a checkout of this repository with dependencies installed before the first publishing merge. See [docs/deployment.md](docs/deployment.md#setting-up-npm).
 
 ### Organization
 
 1. Confirm the organization prerequisites (rulesets and, for Worker releases, the `NEXTNODE_DEPLOY_*` organization variables and secret) in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
-2. The `Checks` ruleset targets every repository of the organization, so a repository needs no enrolment to be checked. For repositories that deploy Workers or publish npm packages, add the repository to the include lists of the `Deploy plan` and `Deploy` rulesets (which also lock `deployments`).
-3. Open a pull request into the default branch from a branch of the repository: `Deploy plan` creates `deployments` and opens the standing pull request (`main` into `deployments`), whose first run waits for one maintainer approval.
+2. The `Checks` and `Deploy plan` rulesets target every repository of the organization, so a repository needs no enrolment. An organization owner commits its `deploy.yml`, which the push ruleset on `.github/workflows/**` keeps out of everyone else's reach; the merge that brings it to the default branch deploys.
 
 ## Where to look
 
-| Question                                                                                | Source of truth                                                                                                                                                            |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Which scripts run as checks, audit isolation, and how workspace selection works         | [docs/architecture.md](docs/architecture.md), [src/domain/checks.ts](src/domain/checks.ts), [src/domain/selection.ts](src/domain/selection.ts)                             |
-| What `nextnode.toml` accepts, supported surface, and derived names                      | [docs/nextnode-toml.md](docs/nextnode-toml.md), [src/domain/nextnode-toml.ts](src/domain/nextnode-toml.ts), [src/domain/nextnode-worker.ts](src/domain/nextnode-worker.ts) |
-| Standing PR lifecycle, onboarding, trust boundaries, evidence, rollbacks, and npm setup | [docs/deployment.md](docs/deployment.md), [src/domain/release-failure.ts](src/domain/release-failure.ts), [src/domain/platform.ts](src/domain/platform.ts)                 |
-| Workflow triggers, job permissions, and CLI entry points                                | [.github/workflows](.github/workflows), [src/cli.ts](src/cli.ts), [src/main.ts](src/main.ts), [src/setup-npm.ts](src/setup-npm.ts)                                         |
-| Guarantees, architecture rules, local verification, and security probes for this repo   | [AGENTS.md](AGENTS.md)                                                                                                                                                     |
+| Question                                                                               | Source of truth                                                                                                                                                            |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which scripts run as checks, audit isolation, and how workspace selection works        | [docs/architecture.md](docs/architecture.md), [src/domain/checks.ts](src/domain/checks.ts), [src/domain/selection.ts](src/domain/selection.ts)                             |
+| What `nextnode.toml` accepts, supported surface, and derived names                     | [docs/nextnode-toml.md](docs/nextnode-toml.md), [src/domain/nextnode-toml.ts](src/domain/nextnode-toml.ts), [src/domain/nextnode-worker.ts](src/domain/nextnode-worker.ts) |
+| Deployment lifecycle, onboarding, trust boundaries, evidence, rollbacks, and npm setup | [docs/deployment.md](docs/deployment.md), [src/domain/release-failure.ts](src/domain/release-failure.ts), [src/domain/platform.ts](src/domain/platform.ts)                 |
+| Workflow triggers, job permissions, and CLI entry points                               | [.github/workflows](.github/workflows), [src/cli.ts](src/cli.ts), [src/main.ts](src/main.ts), [src/setup-npm.ts](src/setup-npm.ts)                                         |
+| Guarantees, architecture rules, local verification, and security probes for this repo  | [AGENTS.md](AGENTS.md)                                                                                                                                                     |

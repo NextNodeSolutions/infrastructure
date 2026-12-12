@@ -196,11 +196,20 @@ export type CloudflareCredentials = Pick<
 // Only Release reads or writes this bucket, including its immutable ownership claims.
 export const STATE_BUCKET = 'nextnode-ci-state'
 
-// The workflow every release runs in. npm trusts it per package by this file name alone.
+// The workflow of each repository that every release runs in. npm trusts it per package by
+// this file name alone.
 export const DEPLOY_WORKFLOW_FILE = 'deploy.yml'
 export const DEPLOY_WORKFLOW_PATH = `.github/workflows/${DEPLOY_WORKFLOW_FILE}`
-export const NPM_WORKFLOW =
-	'NextNodeSolutions/infrastructure/.github/workflows/publish-npm.yml@main'
+// The only branch that deploys: the vault and Tailscale admit a push to it alone.
+export const DEPLOY_BRANCH = 'main'
+// The workflows of this repository that a repository's deploy.yml calls, at this
+// repository's main, which the vault and Tailscale admit alone.
+const PLATFORM_WORKFLOWS = 'NextNodeSolutions/infrastructure/.github/workflows'
+export const RELEASE_WORKFLOW = `${PLATFORM_WORKFLOWS}/deploy.yml@main`
+export const NPM_WORKFLOW = `${PLATFORM_WORKFLOWS}/publish-npm.yml@main`
+// The job of a repository's deploy.yml that calls RELEASE_WORKFLOW: GitHub names each
+// called job after it.
+export const RELEASE_CALLER_JOB = 'deploy'
 
 export const NPM_REGISTRY = 'https://registry.npmjs.org'
 export const NPM_PACKAGE_PAGE = 'https://www.npmjs.com/package'

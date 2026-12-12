@@ -56,7 +56,7 @@ function workflowOf(run: BuildRun): { path: string; ref: string } {
 }
 
 // npm compares the first dependency to the signing certificate's source ref and SHA.
-// The second dependency records the standing pull request head checked out by Build.
+// The second dependency records the pushed commit checked out by Build.
 export function provenanceStatement(
 	tarball: SignedTarball,
 	run: BuildRun,

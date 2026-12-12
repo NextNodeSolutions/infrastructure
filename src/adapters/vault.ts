@@ -71,7 +71,7 @@ async function sendLogin(
 }
 
 // The vault admits a run by the claims of its token, never by a stored secret: the Deploy
-// workflow of this repository, on the standing pull request of an organization repository.
+// workflow of this repository, called on a push to main of an organization repository.
 async function login(
 	vault: VaultConfig,
 	runIdentityToken: string,
@@ -79,7 +79,7 @@ async function login(
 	const reply = await sendLogin(vault, runIdentityToken)
 	if (!isSuccess(reply)) {
 		throw new Error(
-			`The vault admitted no login from this run (HTTP ${reply.status}): ${messageOf(reply)}. It admits the Deploy workflow on the standing pull request and nothing else`,
+			`The vault admitted no login from this run (HTTP ${reply.status}): ${messageOf(reply)}. It admits the Deploy workflow on a push to main and nothing else`,
 		)
 	}
 	const token = decode.string(fieldsOf(reply, 'The vault'), 'accessToken')

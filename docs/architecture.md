@@ -61,7 +61,7 @@ Node loads the TypeScript sources directly with type stripping and no build step
 - **`plain` profile** (`--no-optional`): installs core runtime dependencies (TOML parsing and Sigstore signing) for `deploy-plan`, `deploy-discover`, `deploy-verify`, Hetzner image builds, and package builds and releases.
 - **`deploying` profile**: includes the optional providers and deployment tools used by Worker builds and Worker or Hetzner releases.
 
-Third-party packages are dynamically imported only where called, keeping check commands and dependency-free commands (`deploy-anchor`, `check-npm-publisher`) runnable with nothing installed.
+Third-party packages are dynamically imported only where called, keeping check commands and dependency-free commands (`check-npm-publisher`) runnable with nothing installed.
 
 Jobs that do not run project scripts use the Node version pinned in `.node-version`. Jobs that install, check, or build the project run on the project's declared `engines.node` major, which is why that major must support Node type stripping.
 

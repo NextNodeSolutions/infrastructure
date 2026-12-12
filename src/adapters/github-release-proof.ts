@@ -1,5 +1,10 @@
 import { decoder } from '../domain/decode.ts'
-import { DEPLOY_WORKFLOW_PATH } from '../domain/platform.ts'
+import {
+	DEPLOY_BRANCH,
+	DEPLOY_WORKFLOW_PATH,
+	RELEASE_CALLER_JOB,
+	RELEASE_WORKFLOW,
+} from '../domain/platform.ts'
 import { runIdIn } from '../domain/run.ts'
 
 import { anyInPages, refusedBy } from './github-api.ts'
@@ -8,9 +13,11 @@ import { fieldsOf, isSuccess, NOT_FOUND, recordsOf } from './http.ts'
 import type { Fields } from '../domain/decode.ts'
 import type { GitHub } from './github-api.ts'
 
-// The name the Release job takes per deployable: a run proves a release only through it
-// and the workflow's path, so both change together with deploy.yml.
-const releaseJob = (environment: string): string => `Release ${environment}`
+// The name the Release job takes per deployable, under the job of the repository's
+// deploy.yml that calls it: a run proves a release only through it and the workflows'
+// paths, so they change together with deploy.yml and the caller.
+const releaseJob = (environment: string): string =>
+	`${RELEASE_CALLER_JOB} / Release ${environment}`
 const decode = decoder(message => new Error(`GitHub release proof: ${message}`))
 
 export type RecordedRelease = {
@@ -47,6 +54,18 @@ async function hasSuccessfulRelease(
 	)
 }
 
+// Deploy plan keeps every deploy.yml on the default branch to the platform's caller, so
+// a push run of it there ran this repository's release workflow at main.
+function callsReleaseWorkflow(run: Fields): boolean {
+	return decode
+		.records(run, 'referenced_workflows')
+		.some(
+			workflow =>
+				workflow.path === RELEASE_WORKFLOW &&
+				workflow.ref === 'refs/heads/main',
+		)
+}
+
 async function wasReleasedByPipeline(
 	api: GitHub,
 	proof: ReleaseProof,
@@ -57,18 +76,14 @@ async function wasReleasedByPipeline(
 	if (reply.status === NOT_FOUND) return false
 	if (!isSuccess(reply)) throw refusedBy(reply, 'verify a release run')
 	const run = fieldsOf(reply, 'release run')
-	const workflowId = run.workflow_id
 	if (
-		typeof workflowId !== 'number' ||
-		run.event !== 'pull_request' ||
+		run.event !== 'push' ||
 		run.path !== DEPLOY_WORKFLOW_PATH ||
-		run.head_sha !== proof.commit
+		run.head_branch !== DEPLOY_BRANCH ||
+		run.head_sha !== proof.commit ||
+		!callsReleaseWorkflow(run)
 	)
 		return false
-	const requiredWorkflow = decode
-		.string(run, 'url')
-		.replace(/\/runs\/\d+$/, `/required_workflows/${workflowId}`)
-	if (run.workflow_url !== requiredWorkflow) return false
 	return hasSuccessfulRelease(api, runId, proof.environment)
 }
 

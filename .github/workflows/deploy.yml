@@ -3,22 +3,27 @@
 # Every decision is made by the program under src/, which each job fetches at this
 # file's own commit and runs with one line.
 #
-# It deploys the standing pull request, from the default branch into the branch that
-# never moves, and nothing else: on any other pull request the program asks for no build
-# and no release, and a release started anyway refuses.
+# Each repository's own deploy.yml calls it on a push to its default branch, and it
+# deploys that push and nothing else: on any other push the program asks for no build and
+# no release, and a release started anyway refuses. Deploy plan keeps every repository's
+# deploy.yml to the caller the program writes, and the vault and Tailscale admit only
+# this file at main, called on a push to main.
 # The jobs are split by what they hold. Discover and Build read and run the project and
 # hold a token that only reads. Release holds what can deploy, and neither checks out,
 # installs nor runs anything of the project.
 name: Deploy
 
 on:
-    pull_request:
+    workflow_call:
+        secrets:
+            NEXTNODE_DEPLOY_INFISICAL_URL:
+                required: false
 
 permissions:
     contents: read
 
 concurrency:
-    group: deploy-${{ github.repository }}-${{ github.event.number }}
+    group: deploy-${{ github.repository }}
     cancel-in-progress: false
 
 env:
@@ -40,7 +45,7 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  ref: ${{ github.event.pull_request.head.sha }}
+                  ref: ${{ github.sha }}
                   persist-credentials: false
                   fetch-depth: 0
                   filter: blob:none
@@ -71,7 +76,7 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  ref: ${{ github.event.pull_request.head.sha }}
+                  ref: ${{ github.sha }}
                   persist-credentials: false
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:

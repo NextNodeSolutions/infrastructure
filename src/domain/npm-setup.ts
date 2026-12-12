@@ -190,7 +190,7 @@ export function renderNpmSetup(
 		'',
 		`To configure an existing entry in npm settings, add a GitHub Actions trusted publisher for organization \`${owner}\`, repository \`${repo}\`, workflow \`${DEPLOY_WORKFLOW_FILE}\`, and an empty environment. Enable **Allow npm publish** and confirm with npm two-factor authentication.`,
 		'',
-		`Complete setup just before merging. npm requires a first successful publication within ${VALIDATION_HOURS} hours. The **npm publisher authorization** check on the standing deployment PR verifies GitHub's identity.`,
+		`Complete setup just before merging. npm requires a first successful publication within ${VALIDATION_HOURS} hours. The **npm publisher authorization** job of the run that follows the merge verifies GitHub's identity.`,
 		'',
 	].join('\n')
 }

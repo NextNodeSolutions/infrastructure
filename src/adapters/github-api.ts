@@ -11,7 +11,7 @@ import {
 } from './http.ts'
 
 import type { Fields } from '../domain/decode.ts'
-import type { PullRequestEvent } from '../domain/occasion.ts'
+import type { RunRepository } from '../domain/occasion.ts'
 import type { Reply } from './http.ts'
 
 const API = 'https://api.github.com'
@@ -27,7 +27,7 @@ export type GitHub = {
 // The REST API of the repository the run belongs to, with the job's own token, taken out
 // of the environment so that no process the job starts afterwards inherits it.
 export function takeGitHub(
-	event: Pick<PullRequestEvent, 'owner' | 'repository'>,
+	event: Pick<RunRepository, 'owner' | 'repository'>,
 ): GitHub & { readonly token: string } {
 	const token = takeVariable('GITHUB_TOKEN')
 	const root = `${API}/repos/${event.owner}/${event.repository}`

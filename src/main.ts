@@ -2,7 +2,6 @@ import { annotateError } from './adapters/github.ts'
 import { build } from './commands/build.ts'
 import { checkNpmPublisher } from './commands/check-npm-publisher.ts'
 import { check } from './commands/check.ts'
-import { deployAnchor } from './commands/deploy-anchor.ts'
 import { deployBuild } from './commands/deploy-build.ts'
 import { deployDiscover } from './commands/deploy-discover.ts'
 import { deployPlan } from './commands/deploy-plan.ts'
@@ -19,7 +18,6 @@ const COMMANDS: Record<string, () => Promise<void>> = {
 	'check-npm-publisher': checkNpmPublisher,
 	build,
 	'deploy-plan': deployPlan,
-	'deploy-anchor': deployAnchor,
 	'deploy-discover': deployDiscover,
 	'deploy-build': deployBuild,
 	'deploy-verify': deployVerify,

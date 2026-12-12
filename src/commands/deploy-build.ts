@@ -10,7 +10,7 @@ import {
 } from '../adapters/artifact-files.ts'
 import { readSubject } from '../adapters/checkout.ts'
 import { buildEnvironment, requiredVariable } from '../adapters/environment.ts'
-import { readPullRequestEvent } from '../adapters/event.ts'
+import { readPushEvent } from '../adapters/event.ts'
 import { inGroup, writeSummary } from '../adapters/github.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
 import { installDependencies } from '../adapters/program-install.ts'
@@ -70,7 +70,7 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 	const artifact = artifactDirectory(project)
 	const root = programRoot()
 	await installDependencies(root, installProfileOf(entry.kind, 'build'))
-	const { repository } = readPullRequestEvent()
+	const { repository } = readPushEvent()
 	const declared = (directory: string): ReturnType<typeof readSubject> =>
 		readSubject(project, repository, directory)
 	const subject = await declared(entry.directory)

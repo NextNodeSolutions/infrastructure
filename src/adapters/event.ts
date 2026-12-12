@@ -6,23 +6,31 @@ import { VISIBILITIES } from '../domain/occasion.ts'
 import { requiredVariable } from './environment.ts'
 
 import type { Fields } from '../domain/decode.ts'
-import type { PullRequestEvent } from '../domain/occasion.ts'
+import type {
+	PullRequestEvent,
+	PushEvent,
+	RunRepository,
+} from '../domain/occasion.ts'
+
+type Decode = ReturnType<typeof decoder>
 
 const NOT_A_PULL_REQUEST = 'this command runs on pull request events only'
+const NOT_A_PUSH = 'the deploy workflows run on push events only'
 
-// GitHub leaves the head repository empty once a fork is deleted.
-function isNamed(repository: unknown, fullName: string): boolean {
-	if (typeof repository !== 'object' || repository === null) return false
-	return 'full_name' in repository && repository.full_name === fullName
+// The event GitHub wrote for this run. It is the one description of the run that the
+// project cannot write: the jobs that hold a credential decide from it alone.
+function readEvent(decode: Decode): Fields {
+	const parsed: unknown = JSON.parse(
+		readFileSync(requiredVariable('GITHUB_EVENT_PATH'), 'utf8'),
+	)
+	return decode.record(parsed, 'the event')
 }
 
 // The id outlives a rename, so ownership keys on it.
-function idOf(repository: Fields): string {
+function idOf(repository: Fields, why: string): string {
 	const { id } = repository
 	if (!Number.isSafeInteger(id)) {
-		throw new Error(
-			`repository.id must be an integer: ${NOT_A_PULL_REQUEST}`,
-		)
+		throw new Error(`repository.id must be an integer: ${why}`)
 	}
 	return String(id)
 }
@@ -41,24 +49,16 @@ function numberOf(pullRequest: Fields): number {
 	return number
 }
 
-// The event GitHub wrote for this run. It is the one description of the pull request
-// that the project cannot write: the jobs that hold a credential decide from it alone.
-export function readPullRequestEvent(): PullRequestEvent {
-	const decode = decoder(
-		message => new Error(`${message}: ${NOT_A_PULL_REQUEST}`),
-	)
-	const parsed: unknown = JSON.parse(
-		readFileSync(requiredVariable('GITHUB_EVENT_PATH'), 'utf8'),
-	)
-	const event = decode.record(parsed, 'the event')
-	const pullRequest = decode.record(event.pull_request, 'pull_request')
+function repositoryOf(
+	decode: Decode,
+	event: Fields,
+	why: string,
+): RunRepository {
 	const repository = decode.record(event.repository, 'repository')
-	const head = decode.record(pullRequest.head, 'pull_request.head')
-	const base = decode.record(pullRequest.base, 'pull_request.base')
 	return {
 		owner: decode.string(decode.record(repository.owner, 'owner'), 'login'),
 		repository: decode.string(repository, 'name'),
-		repositoryId: idOf(repository),
+		repositoryId: idOf(repository, why),
 		visibility: decode.oneOf(
 			repository,
 			'visibility',
@@ -66,13 +66,35 @@ export function readPullRequestEvent(): PullRequestEvent {
 			'repository.visibility',
 		),
 		defaultBranch: decode.string(repository, 'default_branch'),
+	}
+}
+
+export function readPullRequestEvent(): PullRequestEvent {
+	const decode = decoder(
+		message => new Error(`${message}: ${NOT_A_PULL_REQUEST}`),
+	)
+	const event = readEvent(decode)
+	const pullRequest = decode.record(event.pull_request, 'pull_request')
+	return {
+		...repositoryOf(decode, event, NOT_A_PULL_REQUEST),
 		number: numberOf(pullRequest),
-		baseRef: decode.string(base, 'ref'),
-		headRef: decode.string(head, 'ref'),
-		headSha: decode.string(head, 'sha'),
-		origin: isNamed(head.repo, decode.string(repository, 'full_name'))
-			? 'this repository'
-			: 'a fork',
-		sender: decode.string(decode.record(event.sender, 'sender'), 'login'),
+		baseRef: decode.string(
+			decode.record(pullRequest.base, 'pull_request.base'),
+			'ref',
+		),
+		headSha: decode.string(
+			decode.record(pullRequest.head, 'pull_request.head'),
+			'sha',
+		),
+	}
+}
+
+export function readPushEvent(): PushEvent {
+	const decode = decoder(message => new Error(`${message}: ${NOT_A_PUSH}`))
+	const event = readEvent(decode)
+	return {
+		...repositoryOf(decode, event, NOT_A_PUSH),
+		ref: decode.string(event, 'ref'),
+		headSha: decode.string(event, 'after'),
 	}
 }

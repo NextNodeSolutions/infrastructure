@@ -23,7 +23,7 @@ import type { Checkout } from '../adapters/checkout.ts'
 import type { GitHub } from '../adapters/github-api.ts'
 import type { PlanRow } from '../domain/deploy-summary.ts'
 import type { Links } from '../domain/links.ts'
-import type { PullRequestEvent } from '../domain/occasion.ts'
+import type { RunRepository } from '../domain/occasion.ts'
 
 export type Survey = {
 	readonly checkout: Checkout
@@ -46,7 +46,7 @@ function hasManifest(project: string): boolean {
 // package manager, so the job that calls it holds a token that only reads.
 export async function survey(
 	project: string,
-	event: PullRequestEvent,
+	event: RunRepository,
 	api: GitHub,
 ): Promise<Survey | undefined> {
 	if (!hasManifest(project)) return undefined
