@@ -7,6 +7,7 @@
     "format:check": "oxfmt --check .",
     "lint": "oxlint --type-aware",
     "prepare": "node .husky/install.mjs",
+    "setup-environments": "node src/setup-environments.ts",
     "setup-npm": "node src/setup-npm.ts",
     "test:unit": "vitest run",
     "type-check": "tsc --noEmit"

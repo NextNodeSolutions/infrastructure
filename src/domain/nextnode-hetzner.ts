@@ -1,25 +1,24 @@
+import { DEPLOY_ENVIRONMENTS, PRODUCTION } from './environment.ts'
+import { serviceHealth, unique } from './hetzner-services.ts'
 import {
-	serviceHealth,
-	servicesOf,
-	subdomainOf,
-	unique,
-	validLabel,
-} from './hetzner-services.ts'
-import {
-	decodeBinding,
-	decodeDomain,
+	decodeEnvironmentTables,
 	decodeVariables,
-	ENVIRONMENT_NAME,
-} from './nextnode-worker.ts'
+} from './nextnode-environments.ts'
+import {
+	decodeHetznerEnvironment,
+	decodeVpsId,
+} from './nextnode-hetzner-env.ts'
 
 import type {
-	HetznerBucket,
 	HetznerDeclaration,
+	HetznerEnvironmentConfig,
+	HetznerFileDeclaration,
 	HetznerPostgres,
-	HetznerService,
 } from './declaration.ts'
 import type { Fields } from './decode.ts'
-import type { Decoding } from './nextnode-worker.ts'
+import type { DeployEnvironment } from './environment.ts'
+import type { Decoding } from './nextnode-environments.ts'
+import type { SharedHetzner } from './nextnode-hetzner-env.ts'
 
 export const HETZNER_KEY = 'hetzner'
 const POSTGRES_VERSION = 18
@@ -31,82 +30,9 @@ const HETZNER_KEYS = [
 	'vars',
 ]
 
-function bucketOf(
-	entry: Fields,
-	hostname: string,
-	decoding: Decoding,
-): HetznerBucket {
-	const { decode } = decoding
-	decode.onlyKeys(
-		entry,
-		['binding', 'public_subdomain'],
-		'an entry of r2_buckets',
-	)
-	return {
-		binding: decodeBinding(entry, decoding),
-		hostname:
-			'public_subdomain' in entry
-				? subdomainOf(
-						decode.string(entry, 'public_subdomain'),
-						hostname,
-						decoding,
-					)
-				: undefined,
-	}
-}
-
-function checkRoutes(
-	services: readonly HetznerService[],
-	buckets: readonly HetznerBucket[],
-	hostname: string,
-	decoding: Decoding,
-): void {
-	const routes = services.flatMap(service =>
-		service.route ? [service.route.hostname] : [],
-	)
-	if (!routes.includes(hostname))
-		throw decoding.refuse(
-			'one exposed Hetzner service must serve environments.production.domain',
-		)
-	unique(
-		[
-			...routes,
-			...buckets.flatMap(bucket =>
-				bucket.hostname ? [bucket.hostname] : [],
-			),
-		],
-		'Hetzner hostnames',
-		decoding,
-	)
-}
-
-function checkEnvironment(
-	variables: Readonly<Record<string, string>>,
-	services: readonly HetznerService[],
-	decoding: Decoding,
-): void {
-	Object.entries(variables).forEach(([name, setting]) => {
-		if (!ENVIRONMENT_NAME.test(name) || setting.includes('\0'))
-			throw decoding.refuse(
-				`vars.${name} must be an uppercase environment variable with no NUL bytes`,
-			)
-	})
-	services.forEach(service => {
-		const names = [
-			...Object.keys(variables),
-			...service.secrets,
-			...service.generatedSecrets,
-		]
-		unique(names, `runtime environment of ${service.name}`, decoding)
-		if (service.needsR2 && names.some(name => name.startsWith('R2_')))
-			throw decoding.refuse(
-				`the platform sets R2_* for ${service.name} because it needs R2`,
-			)
-		if (service.needsPostgres && names.includes('DATABASE_URL'))
-			throw decoding.refuse(
-				`the platform sets DATABASE_URL for ${service.name} because it needs Postgres`,
-			)
-	})
+type DeployDefaults = {
+	readonly defaultVps: string | undefined
+	readonly health: string
 }
 
 function postgresOf(
@@ -124,76 +50,72 @@ function postgresOf(
 	return { backups }
 }
 
-function placementOf(
-	fields: Fields,
-	decoding: Decoding,
-): {
-	readonly vps: string
-	readonly hostname: string
-	readonly health: string
-} {
-	const { decode, refuse } = decoding
-	const deploy = decode.record(fields.deploy, 'deploy')
-	decode.onlyKeys(deploy, ['vps', 'health'], 'deploy')
-	const vps = decode.string(deploy, 'vps')
-	if (!validLabel(vps))
-		throw refuse(
-			'deploy.vps must be a lowercase VPS assignment ID of at most 31 characters',
-		)
-	const hostname = decodeDomain(fields, decoding)
-	if (!hostname)
-		throw refuse(
-			'set environments.production.domain to the public hostname',
-		)
-	const health = serviceHealth(
-		decode.optionalString(deploy, 'health') ?? '/',
-		'deploy.health',
-		decoding,
-	)
-	return { vps, hostname, health }
+function deployDefaultsOf(fields: Fields, decoding: Decoding): DeployDefaults {
+	const deploy = decoding.decode.optionalRecord(fields, 'deploy')
+	if (!deploy) return { defaultVps: undefined, health: '/' }
+	decoding.decode.onlyKeys(deploy, ['vps', 'health'], 'deploy')
+	const rawVps = decoding.decode.optionalString(deploy, 'vps')
+	return {
+		defaultVps: rawVps
+			? decodeVpsId(rawVps, 'deploy.vps', decoding)
+			: undefined,
+		health: serviceHealth(
+			decoding.decode.optionalString(deploy, 'health') ?? '/',
+			'deploy.health',
+			decoding,
+		),
+	}
 }
 
 export function decodeHetzner(
 	fields: Fields,
 	hetzner: Fields,
 	decoding: Decoding,
-): HetznerDeclaration {
-	const { decode } = decoding
+): HetznerFileDeclaration {
+	const { decode, refuse } = decoding
 	decode.onlyKeys(fields, HETZNER_KEYS, 'a Hetzner declaration')
-	const { vps, hostname, health } = placementOf(fields, decoding)
-	const buckets = decode
-		.records(fields, 'r2_buckets')
-		.map(entry => bucketOf(entry, hostname, decoding))
-	unique(
-		buckets.map(bucket => bucket.binding),
-		'r2_buckets bindings',
-		decoding,
-	)
+	const tables = decodeEnvironmentTables(fields, decoding)
+	if (!tables || !decode.optionalRecord(tables, PRODUCTION))
+		throw refuse(
+			`set environments.${PRODUCTION}.domain to the public hostname`,
+		)
 	const { postgres: _postgres, ...serviceFields } = hetzner
 	const postgres = postgresOf(
 		decode.optionalRecord(hetzner, 'postgres'),
 		decoding,
 	)
-	const services = servicesOf(
+	const shared: SharedHetzner = {
+		...deployDefaultsOf(fields, decoding),
+		rawBuckets: decode.records(fields, 'r2_buckets'),
 		serviceFields,
-		{
-			hostname,
-			health,
-			hasR2: buckets.length > 0,
-			hasPostgres: Boolean(postgres),
-		},
-		decoding,
-	)
-	checkRoutes(services, buckets, hostname, decoding)
-	const variables = decodeVariables(fields, decoding)
-	checkEnvironment(variables, services, decoding)
-	return {
-		kind: 'hetzner',
-		vps,
-		hostname,
-		services,
 		postgres,
-		buckets,
-		variables,
+		rootVariables: decodeVariables(fields, decoding),
 	}
+	const environments: Partial<
+		Record<DeployEnvironment, HetznerEnvironmentConfig>
+	> = {}
+	const allHostnames: string[] = []
+	for (const environment of DEPLOY_ENVIRONMENTS) {
+		const table = decode.optionalRecord(tables, environment)
+		if (!table) continue
+		const entry = decodeHetznerEnvironment(
+			table,
+			environment,
+			shared,
+			decoding,
+		)
+		environments[environment] = entry.config
+		allHostnames.push(...entry.hostnames)
+	}
+	unique(allHostnames, 'Hetzner hostnames across environments', decoding)
+	return { kind: 'hetzner', postgres, environments }
+}
+
+export function resolveHetzner(
+	file: HetznerFileDeclaration,
+	environment: DeployEnvironment,
+): HetznerDeclaration | undefined {
+	const target = file.environments[environment]
+	if (!target) return undefined
+	return { kind: 'hetzner', postgres: file.postgres, ...target }
 }

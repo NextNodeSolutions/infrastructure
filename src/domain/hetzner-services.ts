@@ -1,8 +1,8 @@
-import { environmentNames, inside } from './nextnode-worker.ts'
+import { environmentNames, inside } from './nextnode-environments.ts'
 
 import type { HetznerService } from './declaration.ts'
 import type { Fields } from './decode.ts'
-import type { Decoding } from './nextnode-worker.ts'
+import type { Decoding } from './nextnode-environments.ts'
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/
 const MAX_HOSTNAME_LENGTH = 253

@@ -1,17 +1,30 @@
 import { PACKAGE_ACCESSES } from './declaration.ts'
 import { decoder } from './decode.ts'
-import { decodeHetzner, HETZNER_KEY } from './nextnode-hetzner.ts'
-import { decodeWorker, WORKER_KEYS } from './nextnode-worker.ts'
+import { DEPLOY_ENVIRONMENTS } from './environment.ts'
+import {
+	decodeHetzner,
+	HETZNER_KEY,
+	resolveHetzner,
+} from './nextnode-hetzner.ts'
+import { decodeWorker, resolveWorker, WORKER_KEYS } from './nextnode-worker.ts'
 import { refusal } from './refusal.ts'
 
-import type { Declaration, PackageDeclaration } from './declaration.ts'
+import type {
+	Declaration,
+	FileDeclaration,
+	PackageDeclaration,
+} from './declaration.ts'
 import type { Fields } from './decode.ts'
-import type { Decoding } from './nextnode-worker.ts'
+import type { DeployEnvironment } from './environment.ts'
+import type { Decoding } from './nextnode-environments.ts'
 import type { Refusal } from './refusal.ts'
 
 const PACKAGE_KEY = 'package'
 
-export function decodeNextnodeToml(parsed: unknown, file: string): Declaration {
+export function decodeNextnodeToml(
+	parsed: unknown,
+	file: string,
+): FileDeclaration {
 	const refuse = (message: string): Refusal => refusal(file, message)
 	const decoding = { decode: decoder(refuse, 'a table'), refuse }
 	const fields = decoding.decode.record(parsed, 'the file')
@@ -26,6 +39,39 @@ export function decodeNextnodeToml(parsed: unknown, file: string): Declaration {
 	return hetzner
 		? decodeHetzner(fields, hetzner, decoding)
 		: decodeWorker(fields, decoding)
+}
+
+export function enabledEnvironments(
+	declaration: FileDeclaration,
+): readonly DeployEnvironment[] {
+	switch (declaration.kind) {
+		case 'worker':
+		case 'hetzner':
+			return DEPLOY_ENVIRONMENTS.filter(
+				environment =>
+					declaration.environments[environment] !== undefined,
+			)
+		case 'package':
+			return []
+		default:
+			throw new Error('Unsupported deployable declaration')
+	}
+}
+
+export function resolveDeclaration(
+	declaration: FileDeclaration,
+	environment: DeployEnvironment,
+): Declaration | undefined {
+	switch (declaration.kind) {
+		case 'worker':
+			return resolveWorker(declaration, environment)
+		case 'hetzner':
+			return resolveHetzner(declaration, environment)
+		case 'package':
+			return declaration
+		default:
+			throw new Error('Unsupported deployable declaration')
+	}
 }
 
 function decodePackage(

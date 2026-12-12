@@ -15,6 +15,7 @@ import {
 import { fileIn, ROOT_DIRECTORY } from '../../src/domain/directory.ts'
 import { refuseTakenHostname, zoneFor } from '../../src/domain/hostname.ts'
 import { decodeNextnodeToml } from '../../src/domain/nextnode-toml.ts'
+import { resolveWorker } from '../../src/domain/nextnode-worker.ts'
 import {
 	ownershipOf,
 	refuseWorkerNotHandedOver,
@@ -133,8 +134,9 @@ describe('decodeNextnodeToml', () => {
 			},
 			'apps/web/nextnode.toml',
 		)
+		if (declared.kind !== 'worker') throw new Error('expected worker')
 
-		expect(declared).toEqual({
+		expect(resolveWorker(declared, 'production')).toEqual({
 			kind: 'worker',
 			main: 'src/index.ts',
 			compatibilityDate: '2026-01-15',
@@ -155,6 +157,7 @@ describe('decodeNextnodeToml', () => {
 			buckets: [{ binding: 'UPLOADS' }],
 			domain: 'app.nextnode.fr',
 			healthPath: '/healthz',
+			approval: true,
 		})
 	})
 
@@ -168,7 +171,8 @@ describe('decodeNextnodeToml', () => {
 			},
 			'nextnode.toml',
 		)
-		expect(staticWorker).toMatchObject({
+		if (staticWorker.kind !== 'worker') throw new Error('expected worker')
+		expect(resolveWorker(staticWorker, 'production')).toMatchObject({
 			kind: 'worker',
 			main: undefined,
 			cache: undefined,
@@ -176,6 +180,7 @@ describe('decodeNextnodeToml', () => {
 			healthPath: '/',
 			databases: [],
 			buckets: [],
+			approval: true,
 		})
 
 		const cacheDisabledWorker = decodeNextnodeToml(
@@ -200,7 +205,11 @@ describe('decodeNextnodeToml', () => {
 			},
 			'nextnode.toml',
 		)
-		expect(singleCharDomainAndBinding).toMatchObject({
+		if (singleCharDomainAndBinding.kind !== 'worker')
+			throw new Error('expected worker')
+		expect(
+			resolveWorker(singleCharDomainAndBinding, 'production'),
+		).toMatchObject({
 			kind: 'worker',
 			domain: 'a.nextnode.com',
 			buckets: [{ binding: 'A' }],
@@ -399,11 +408,11 @@ describe('decodeNextnodeToml', () => {
 				{
 					main: 'src/index.ts',
 					compatibility_date: '2026-01-15',
-					environments: { staging: { domain: 'stg.nextnode.fr' } },
+					environments: { preview: { domain: 'stg.nextnode.fr' } },
 				},
 				'nextnode.toml',
 			),
-		).toThrow(/does not take staging/)
+		).toThrow(/does not take preview/)
 
 		expect(() =>
 			decodeNextnodeToml(
@@ -485,6 +494,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				{
 					name: 'suite-web',
 					kind: 'worker',
+					environment: 'production',
+					approval: true,
 					directory: 'packages/apps/web',
 					package: '@nn/web',
 					executor: 'pnpm',
@@ -495,6 +506,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 		).toEqual({
 			name: 'suite-web',
 			kind: 'worker',
+			environment: 'production',
+			approval: true,
 			directory: 'packages/apps/web',
 			package: '@nn/web',
 			executor: 'pnpm',
@@ -506,6 +519,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				{
 					name: 'suite-api',
 					kind: 'hetzner',
+					environment: 'dev',
+					approval: false,
 					directory: '.',
 					package: '',
 					executor: 'single',
@@ -516,6 +531,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 		).toEqual({
 			name: 'suite-api',
 			kind: 'hetzner',
+			environment: 'dev',
+			approval: false,
 			directory: '.',
 			package: '',
 			executor: 'single',
@@ -579,6 +596,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 		expect(unnamedRoot.deployable).toEqual({
 			name: 'demo',
 			kind: 'worker',
+			environment: 'production',
+			approval: true,
 			directory: '.',
 			package: '',
 		})
@@ -606,6 +625,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				{
 					name: 'nextnode',
 					kind: 'worker',
+					environment: 'production',
+					approval: true,
 					directory: '.',
 					package: 'nextnode',
 				},
@@ -622,6 +643,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					buckets: [{ binding: 'CI_STATE' }],
 					domain: undefined,
 					healthPath: '/',
+					approval: true,
 				},
 			),
 		).toThrow(new RegExp(STATE_BUCKET))
@@ -631,6 +653,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 			{
 				name: 'a'.repeat(50),
 				kind: 'worker',
+				environment: 'production',
+				approval: true,
 				directory: '.',
 				package: 'app',
 			},
@@ -647,6 +671,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				buckets: [{ binding: 'B'.repeat(12) }],
 				domain: undefined,
 				healthPath: '/',
+				approval: true,
 			},
 		)
 		expect(maxBound.buckets[0]?.name.length).toBe(63)
@@ -657,6 +682,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				{
 					name: 'a'.repeat(50),
 					kind: 'worker',
+					environment: 'production',
+					approval: true,
 					directory: '.',
 					package: 'app',
 				},
@@ -673,6 +700,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					buckets: [{ binding: 'B'.repeat(13) }],
 					domain: undefined,
 					healthPath: '/',
+					approval: true,
 				},
 			),
 		).toThrow(/longer than 63 characters/)
@@ -683,6 +711,8 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				{
 					name: 'demo',
 					kind: 'worker',
+					environment: 'production',
+					approval: true,
 					directory: '.',
 					package: 'demo',
 				},
@@ -699,6 +729,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					buckets: [{ binding: 'PG_BACKUPS' }],
 					domain: undefined,
 					healthPath: '/',
+					approval: true,
 				},
 			).buckets,
 		).toEqual([{ binding: 'PG_BACKUPS', name: 'demo-pg-backups' }])
@@ -862,6 +893,7 @@ describe('artifact paths and wrangler config generation', () => {
 			buckets: [{ binding: 'FILES' }],
 			domain: 'dev.nextnode.fr',
 			healthPath: '/health',
+			approval: true,
 		}
 
 		expect(bundlingConfig('app', declaration, 'src/index.ts')).toEqual({

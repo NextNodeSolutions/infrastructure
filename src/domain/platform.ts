@@ -211,6 +211,11 @@ export const NPM_WORKFLOW = `${PLATFORM_WORKFLOWS}/publish-npm.yml@main`
 // called job after it.
 export const RELEASE_CALLER_JOB = 'deploy'
 
+// Static job-level variable set by each release-* job in deploy.yml, outside matrix control.
+export const RELEASE_ENVIRONMENT_VARIABLE = 'RELEASE_ENVIRONMENT'
+
+export const ENVIRONMENTS_SETUP = 'pnpm setup-environments'
+
 export const NPM_REGISTRY = 'https://registry.npmjs.org'
 export const NPM_PACKAGE_PAGE = 'https://www.npmjs.com/package'
 

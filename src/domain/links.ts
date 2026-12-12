@@ -1,10 +1,15 @@
 import { declarationFile, unscoped } from './deployable.ts'
+import { DEPLOY_ENVIRONMENTS, PRODUCTION } from './environment.ts'
 import { refusal } from './refusal.ts'
 
 import type { Declaration, HetznerDeclaration } from './declaration.ts'
+import type { DeployEnvironment } from './environment.ts'
 import type { Subject } from './subject.ts'
 
 export type Links = Readonly<Record<string, string>>
+export type LinksByEnvironment = Readonly<
+	Partial<Record<DeployEnvironment, Links>>
+>
 
 function hostnameOf(declaration: Declaration): string | undefined {
 	switch (declaration.kind) {
@@ -21,10 +26,16 @@ function hostnameOf(declaration: Declaration): string | undefined {
 
 const MIN_LINKED_APPLICATIONS = 2
 
-// A workspace package named @project/strapi provides STRAPI_URL.
-export function linksOf(repository: readonly Subject[]): Links {
+// A workspace package named @project/strapi provides STRAPI_URL within the same
+// environment, so dev never receives a production address.
+export function linksOf(
+	repository: readonly Subject[],
+	environment: DeployEnvironment = PRODUCTION,
+): Links {
 	const applications = repository.filter(
-		({ declaration }) => declaration.kind !== 'package',
+		({ deployable, declaration }) =>
+			declaration.kind !== 'package' &&
+			deployable.environment === environment,
 	)
 	if (applications.length < MIN_LINKED_APPLICATIONS) return {}
 	const links = new Map<string, string>()
@@ -44,6 +55,17 @@ export function linksOf(repository: readonly Subject[]): Links {
 		links.set(name, `https://${hostname}`)
 	}
 	return Object.fromEntries(links)
+}
+
+export function linksByEnvironment(
+	repository: readonly Subject[],
+): LinksByEnvironment {
+	const grouped: Partial<Record<DeployEnvironment, Links>> = {}
+	for (const environment of DEPLOY_ENVIRONMENTS) {
+		const envLinks = linksOf(repository, environment)
+		if (Object.keys(envLinks).length) grouped[environment] = envLinks
+	}
+	return grouped
 }
 
 function linkedVariables(

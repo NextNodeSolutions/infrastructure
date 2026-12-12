@@ -1,7 +1,8 @@
 import { DEPLOY_CALLER } from './deploy-caller.ts'
 import { short } from './deploy-selection.ts'
+import { DEPLOY_ENVIRONMENTS } from './environment.ts'
 import { markdownTable } from './markdown-table.ts'
-import { DEPLOY_WORKFLOW_PATH } from './platform.ts'
+import { DEPLOY_WORKFLOW_PATH, ENVIRONMENTS_SETUP } from './platform.ts'
 import { causeOf } from './refusal.ts'
 import { ReleaseFailure } from './release-failure.ts'
 
@@ -9,7 +10,8 @@ import type { WorkerDeclaration } from './declaration.ts'
 import type { CallerState } from './deploy-caller.ts'
 import type { Verdict } from './deploy-selection.ts'
 import type { Deployable } from './deployable.ts'
-import type { Links } from './links.ts'
+import type { GitHubEnvironment } from './environment.ts'
+import type { Links, LinksByEnvironment } from './links.ts'
 
 export type PlanRow = {
 	readonly deployable: Deployable
@@ -31,10 +33,17 @@ export const NOT_DEFAULT_BRANCH =
 export const NOT_A_PROPOSAL =
 	'Nothing to plan: only a pull request into the default branch proposes a deployment.\n'
 
+function environmentLabel(deployable: Deployable): string {
+	if (!deployable.environment) return '-'
+	const gate = deployable.approval ? 'gated' : 'auto'
+	return `${deployable.environment} (${gate})`
+}
+
 function render(heading: string, plan: Plan): string {
 	const rows = plan.rows.map(({ deployable, verdict }) => [
 		`\`${deployable.name}\``,
 		deployable.kind,
+		environmentLabel(deployable),
 		`\`${deployable.directory}\``,
 		verdict.deploys ? 'yes' : 'no',
 		verdict.reason,
@@ -43,7 +52,14 @@ function render(heading: string, plan: Plan): string {
 		heading,
 		'',
 		...markdownTable(
-			['Deployable', 'Kind', 'Directory', 'Deploys', 'Why'],
+			[
+				'Deployable',
+				'Kind',
+				'Environment',
+				'Directory',
+				'Deploys',
+				'Why',
+			],
 			rows,
 		),
 		'',
@@ -88,6 +104,25 @@ export function renderCallerFix(
 	].join('\n')
 }
 
+export function renderEnvironmentProtectionFix(
+	repository: string,
+	missing: readonly GitHubEnvironment[],
+): string {
+	const list = missing.map(name => `\`${name}\``).join(', ')
+	return [
+		`### Missing approval reviewers on GitHub environments: ${list}`,
+		'',
+		`Each gated environment must have required reviewers configured in GitHub before deploying. Run:`,
+		'',
+		'```sh',
+		`${ENVIRONMENTS_SETUP} <checkout of ${repository}>`,
+		'```',
+		'',
+		`Or configure required reviewers directly at https://github.com/${repository}/settings/environments.`,
+		'',
+	].join('\n')
+}
+
 export function renderLinks(links: Links): string {
 	const rows = Object.entries(links).map(([name, address]) => [
 		`\`${name}\``,
@@ -99,6 +134,27 @@ export function renderLinks(links: Links): string {
 		'Every Worker with code and every Hetzner service of this repository reads these addresses as variables.',
 		'',
 		...markdownTable(['Variable', 'Address'], rows),
+		'',
+	].join('\n')
+}
+
+export function renderLinksByEnvironment(grouped: LinksByEnvironment): string {
+	const sections = DEPLOY_ENVIRONMENTS.flatMap(environment => {
+		const links = grouped[environment]
+		if (!links) return []
+		const rows = Object.entries(links).map(([name, address]) => [
+			environment,
+			`\`${name}\``,
+			address,
+		])
+		return rows
+	})
+	if (!sections.length) return ''
+	return [
+		'',
+		'Every Worker with code and every Hetzner service reads the addresses of its own environment as variables.',
+		'',
+		...markdownTable(['Environment', 'Variable', 'Address'], sections),
 		'',
 	].join('\n')
 }

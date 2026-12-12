@@ -1,6 +1,7 @@
 import { isIPv4 } from 'node:net'
 
 import { decoder } from '../domain/decode.ts'
+import { serverTagsFor } from '../domain/environment.ts'
 import { cloudInit } from '../domain/hetzner-bootstrap.ts'
 import {
 	HETZNER_PROVIDER,
@@ -147,7 +148,11 @@ async function createServer({
 		import('@pulumi/hcloud'),
 		import('@pulumi/random'),
 		import('@pulumi/pulumi'),
-		serverJoinKey(credentials, assignment.name),
+		serverJoinKey(
+			credentials,
+			assignment.name,
+			serverTagsFor(assignment.environments),
+		),
 	])
 	const provider = new hcloud.Provider('hetzner', {
 		token: pulumi.secret(credentials.hetznerToken),

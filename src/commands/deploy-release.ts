@@ -11,6 +11,7 @@ import { takeAppVaultConfig, takeVaultConfig } from '../adapters/vault.ts'
 import { installProfileOf } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderJobFailure, renderReleased } from '../domain/deploy-summary.ts'
+import { PRODUCTION } from '../domain/environment.ts'
 import { causeOf } from '../domain/refusal.ts'
 
 import { prepareRelease } from './deploy-job.ts'
@@ -39,8 +40,10 @@ export async function deployRelease(): Promise<void> {
 			installProfileOf(kind, 'release'),
 		)
 	const context = { api, event, root, artifact, identity, vault, appVault }
-	const { declaration } = subject
-	await recorded(api, target, () => {
+	const { deployable, declaration } = subject
+	const isProduction =
+		!deployable.environment || deployable.environment === PRODUCTION
+	await recorded(api, target, isProduction, () => {
 		switch (declaration.kind) {
 			case 'package':
 				return releasePackage(subject, declaration, context)
@@ -66,6 +69,7 @@ export async function deployRelease(): Promise<void> {
 async function recorded(
 	api: GitHub,
 	{ name, commit }: DeployTarget,
+	isProduction: boolean,
 	release: () => Promise<Released>,
 ): Promise<void> {
 	const at = short(commit)
@@ -73,6 +77,7 @@ async function recorded(
 		environment: name,
 		commit,
 		description: `Deploy ${at}`,
+		isProduction,
 	})
 	const report = (outcome: DeploymentStatus): Promise<void> =>
 		reportDeployment(api, deployment, outcome)

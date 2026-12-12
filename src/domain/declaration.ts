@@ -1,3 +1,5 @@
+import type { DeployEnvironment } from './environment.ts'
+
 export const NEXTNODE_FILE = 'nextnode.toml'
 
 export type Assets = {
@@ -16,6 +18,12 @@ export type Database = {
 
 export type Bucket = { readonly binding: string }
 
+export type WorkerEnvironmentConfig = {
+	readonly domain: string | undefined
+	readonly variables: Readonly<Record<string, string>>
+	readonly approval: boolean
+}
+
 export type WorkerDeclaration = {
 	readonly kind: 'worker'
 	readonly main: string | undefined
@@ -30,6 +38,16 @@ export type WorkerDeclaration = {
 	readonly buckets: readonly Bucket[]
 	readonly domain: string | undefined
 	readonly healthPath: string
+	readonly approval: boolean
+}
+
+export type WorkerFileDeclaration = Omit<
+	WorkerDeclaration,
+	'domain' | 'approval'
+> & {
+	readonly environments: Readonly<
+		Partial<Record<DeployEnvironment, WorkerEnvironmentConfig>>
+	>
 }
 
 // Public only: a release asks the registry without a credential whether a version
@@ -62,6 +80,15 @@ export type HetznerPostgres = {
 
 export type HetznerBucket = Bucket & { readonly hostname: string | undefined }
 
+export type HetznerEnvironmentConfig = {
+	readonly vps: string
+	readonly hostname: string
+	readonly services: readonly HetznerService[]
+	readonly buckets: readonly HetznerBucket[]
+	readonly variables: Readonly<Record<string, string>>
+	readonly approval: boolean
+}
+
 export type HetznerDeclaration = {
 	readonly kind: 'hetzner'
 	readonly vps: string
@@ -70,6 +97,15 @@ export type HetznerDeclaration = {
 	readonly postgres: HetznerPostgres | undefined
 	readonly buckets: readonly HetznerBucket[]
 	readonly variables: Readonly<Record<string, string>>
+	readonly approval: boolean
+}
+
+export type HetznerFileDeclaration = {
+	readonly kind: 'hetzner'
+	readonly postgres: HetznerPostgres | undefined
+	readonly environments: Readonly<
+		Partial<Record<DeployEnvironment, HetznerEnvironmentConfig>>
+	>
 }
 
 export type Declaration =
@@ -77,6 +113,7 @@ export type Declaration =
 	| PackageDeclaration
 	| HetznerDeclaration
 
-// Production keeps the bare name, so an environment added later takes its own name as a
-// suffix and renames nothing that already serves.
-export const PRODUCTION = 'production'
+export type FileDeclaration =
+	| WorkerFileDeclaration
+	| PackageDeclaration
+	| HetznerFileDeclaration

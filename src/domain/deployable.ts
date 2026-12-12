@@ -1,17 +1,26 @@
 import { NEXTNODE_FILE } from './declaration.ts'
 import { decoder } from './decode.ts'
 import { fileIn, ROOT_DIRECTORY } from './directory.ts'
+import {
+	DEPLOY_ENVIRONMENTS,
+	environmentName,
+	PRODUCTION,
+} from './environment.ts'
 import { EXECUTORS } from './executor.ts'
 import { refusal } from './refusal.ts'
 
 import type { Declaration } from './declaration.ts'
+import type { DeployEnvironment } from './environment.ts'
 import type { Executor } from './executor.ts'
 
-// One nextnode.toml, named once: the name is the Worker, the GitHub environment that
-// records its deployments, the Pulumi stack and the artifact that carries its build.
+// One deployable target (one nextnode.toml + environment, or one package), named once:
+// the name is the Worker, the GitHub deployment record environment, the Pulumi stack and
+// the artifact that carries its build.
 export type Deployable = {
 	readonly name: string
 	readonly kind: Declaration['kind']
+	readonly environment: DeployEnvironment | undefined
+	readonly approval: boolean
 	readonly directory: string
 	readonly package: string
 }
@@ -55,6 +64,8 @@ export function declarationFile(directory: string): string {
 export function deployableFor(
 	placement: Placement,
 	kind: Declaration['kind'],
+	environment?: DeployEnvironment,
+	isGated = false,
 ): Deployable {
 	const { repository, directory } = placement
 	const file = declarationFile(directory)
@@ -65,20 +76,34 @@ export function deployableFor(
 			`the package.json beside it must have a name, which names what is deployed`,
 		)
 	}
-	const name = (
+	const isApplication = kind === 'worker' || kind === 'hetzner'
+	const resolvedEnvironment = isApplication
+		? (environment ?? PRODUCTION)
+		: undefined
+	const base = (
 		isRoot ? repository : `${repository}-${unscoped(placement.package)}`
 	).toLowerCase()
+	const name = resolvedEnvironment
+		? environmentName(base, resolvedEnvironment)
+		: base
 	if (!NAME.test(name)) {
 		throw refusal(
 			file,
 			`it would deploy as ${name}, and a name takes lowercase letters, digits and dashes, 63 at most. Rename the package or the repository`,
 		)
 	}
-	return { name, kind, directory, package: placement.package }
+	return {
+		name,
+		kind,
+		environment: resolvedEnvironment,
+		approval: isApplication ? isGated : false,
+		directory,
+		package: placement.package,
+	}
 }
 
 // Two packages of a workspace can derive one name, `@a/web` and `@b/web` alike, and one
-// name is one Worker, one environment and one stack.
+// name is one Worker, one deployment record and one stack.
 export function refuseSharedNames(deployables: readonly Deployable[]): void {
 	const [clash] = deployables.flatMap((later, index) =>
 		deployables
@@ -111,9 +136,20 @@ export function decodeDeployEntry(
 	const siblings = decode.strings(fields, 'siblings')
 	if (!siblings.every(isInsideRepository))
 		throw invalid('siblings must be paths inside the repository')
+	const isApplication = kind === 'worker' || kind === 'hetzner'
+	const environment = isApplication
+		? decode.oneOf(fields, 'environment', DEPLOY_ENVIRONMENTS)
+		: undefined
+	if (kind === 'package' && Boolean(fields.environment)) {
+		throw invalid('package entries do not take environment')
+	}
+	const approval =
+		'approval' in fields ? decode.boolean(fields, 'approval') : false
 	return {
 		name: decode.string(fields, 'name'),
 		kind,
+		environment,
+		approval,
 		directory,
 		package: decode.string(fields, 'package'),
 		executor,

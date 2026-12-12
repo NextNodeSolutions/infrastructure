@@ -97,7 +97,7 @@ async function prepareHetzner(
 	subject: HetznerSubject,
 	context: HetznerContext,
 ): Promise<Prepared> {
-	const { root, event, artifact, identity, vault, appVault } = context
+	const { root, event, artifact, identity, vault } = context
 	const { declaration, deployable } = subject
 	const assignment = assignedTarget(
 		root,
@@ -114,10 +114,9 @@ async function prepareHetzner(
 		assignment,
 	)
 	const external = await appSecrets(
-		identity,
-		vault,
-		appVault,
+		context,
 		declaration.services.flatMap(service => service.secrets),
+		deployable.environment,
 	)
 	const server = await openDestination(context, assignment, {
 		backend: claims.backend,

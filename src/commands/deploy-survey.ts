@@ -2,9 +2,9 @@ import { join } from 'node:path'
 
 import {
 	declaringDirectories,
-	workspaceMembers,
 	readCheckout,
-	readSubject,
+	readSubjects,
+	workspaceMembers,
 } from '../adapters/checkout.ts'
 import { hasFile } from '../adapters/files.ts'
 import { revisionAt } from '../adapters/git.ts'
@@ -12,7 +12,7 @@ import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
 import { NEXTNODE_FILE } from '../domain/declaration.ts'
 import { refuseSharedNames } from '../domain/deployable.ts'
-import { linked, linksOf } from '../domain/links.ts'
+import { linked, linksByEnvironment } from '../domain/links.ts'
 import { MANIFEST_FILE } from '../domain/manifest.ts'
 import { refusal } from '../domain/refusal.ts'
 
@@ -22,13 +22,15 @@ import { assignedTarget } from './hetzner-job.ts'
 import type { Checkout } from '../adapters/checkout.ts'
 import type { GitHub } from '../adapters/github-api.ts'
 import type { PlanRow } from '../domain/deploy-summary.ts'
-import type { Links } from '../domain/links.ts'
+import type { LinksByEnvironment } from '../domain/links.ts'
 import type { RunRepository } from '../domain/occasion.ts'
+import type { Subject } from '../domain/subject.ts'
 
 export type Survey = {
 	readonly checkout: Checkout
+	readonly subjects: readonly Subject[]
 	readonly rows: readonly PlanRow[]
-	readonly links: Links
+	readonly links: LinksByEnvironment
 }
 
 function hasManifest(project: string): boolean {
@@ -40,10 +42,10 @@ function hasManifest(project: string): boolean {
 	)
 }
 
-// What the checked-out commit declares and what each deployable does at it, or nothing
-// when the repository declares none. Plan checks out the merge GitHub builds for the pull
-// request, Discover the commit it deploys. It reads the project's files and runs its
-// package manager, so the job that calls it holds a token that only reads.
+// What the checked-out commit declares and what each deployable target does at it, or
+// nothing when the repository declares none. Plan checks out the merge GitHub builds for
+// the pull request, Discover the commit it deploys. It reads the project's files and runs
+// its package manager, so the job that calls it holds a token that only reads.
 export async function survey(
 	project: string,
 	event: RunRepository,
@@ -54,14 +56,18 @@ export async function survey(
 	const directories = await declaringDirectories(checkout, workspaceMembers)
 	if (!directories.length) return undefined
 	await installDependencies(programRoot(), 'plain')
-	const declared = await Promise.all(
+	const expanded = await Promise.all(
 		directories.map(directory =>
-			readSubject(project, event.repository, directory),
+			readSubjects(project, event.repository, directory),
 		),
 	)
+	const declared = expanded.flat()
 	refuseSharedNames(declared.map(subject => subject.deployable))
-	const links = linksOf(declared)
-	const subjects = declared.map(subject => linked(subject, links))
+	const links = linksByEnvironment(declared)
+	const subjects = declared.map(subject => {
+		const env = subject.deployable.environment
+		return linked(subject, (env ? links[env] : undefined) ?? {})
+	})
 	for (const { deployable, declaration } of subjects) {
 		switch (declaration.kind) {
 			// Their target derives from the repository alone.
@@ -85,5 +91,5 @@ export async function survey(
 		checkout,
 		checkedOut: await revisionAt(project),
 	})
-	return { checkout, rows, links }
+	return { checkout, subjects, rows, links }
 }

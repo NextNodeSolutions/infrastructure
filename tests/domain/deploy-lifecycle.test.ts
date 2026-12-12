@@ -65,6 +65,8 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 	const deployable = {
 		name: 'demo-web',
 		kind: 'worker' as const,
+		environment: 'production' as const,
+		approval: true,
 		directory: 'apps/web',
 		package: '@nn/web',
 	}
@@ -303,7 +305,13 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 	})
 
 	it('formats outputs, tables, and job summaries', () => {
-		expect(NOTHING_TO_DEPLOY).toEqual({ node: '', builds: '[]' })
+		expect(NOTHING_TO_DEPLOY).toEqual({
+			node: '',
+			builds: '[]',
+			release_dev: '[]',
+			release_staging: '[]',
+			release_production: '[]',
+		})
 		expect(verifyOutputs('/tmp/prog', 'worker')).toEqual({
 			program: '/tmp/prog',
 			vault: 'true',
@@ -327,6 +335,11 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 		expect(JSON.parse(out.builds)).toEqual([
 			{ ...deployable, executor: 'pnpm', siblings: [] },
 		])
+		expect(JSON.parse(out.release_production)).toEqual([
+			{ ...deployable, executor: 'pnpm', siblings: [] },
+		])
+		expect(out.release_dev).toBe('[]')
+		expect(out.release_staging).toBe('[]')
 
 		expect(markdownTable(['A', 'B'], [['1', '2']])).toEqual([
 			'| A | B |',
@@ -337,6 +350,8 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 		const skippedDeployable = {
 			name: 'demo-api',
 			kind: 'hetzner' as const,
+			environment: 'production' as const,
+			approval: true,
 			directory: 'apps/api',
 			package: '@nn/api',
 		}
@@ -356,10 +371,10 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 		}
 		const proposal = renderProposal(plan)
 		expect(proposal).toContain(
-			'| `demo-web` | worker | `apps/web` | yes | never deployed |',
+			'| `demo-web` | worker | production (gated) | `apps/web` | yes | never deployed |',
 		)
 		expect(proposal).toContain(
-			'| `demo-api` | hetzner | `apps/api` | no | unchanged since 1111111 |',
+			'| `demo-api` | hetzner | production (gated) | `apps/api` | no | unchanged since 1111111 |',
 		)
 		expect(renderRelease(plan)).toContain('Deploying `abcdef1`')
 		expect(
@@ -386,6 +401,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			buckets: [],
 			domain: undefined,
 			healthPath: '/',
+			approval: true,
 		})
 		expect(fullFacts).toEqual([
 			['Code', '`src/index.ts` bundled by Wrangler'],
@@ -409,6 +425,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			buckets: [],
 			domain: undefined,
 			healthPath: '/',
+			approval: true,
 		})
 		expect(staticOnlyFacts).toEqual([['Assets', '`dist`']])
 
@@ -425,6 +442,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			buckets: [],
 			domain: undefined,
 			healthPath: '/',
+			approval: true,
 		})
 		expect(codeOnlyFacts).toEqual([
 			['Code', '`src/index.ts` bundled by Wrangler'],
