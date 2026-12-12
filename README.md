@@ -142,7 +142,7 @@ Most project repositories keep no `.github/workflows/` files at all; only reposi
 ### Organization
 
 1. Confirm the organization prerequisites (rulesets and, for Worker releases, the `NEXTNODE_DEPLOY_*` organization variables and secret) in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
-2. The `Checks` ruleset targets every repository of the organization, so a repository needs no enrolment to be checked. For repositories that deploy Workers or publish npm packages, add the repository to the include lists of the `Deploy plan` and `Deploy` rulesets (which also lock `deployments`). For Worker repositories, grant access to the `NEXTNODE_DEPLOY_*` organization variables and secret when scoped to selected repositories.
+2. The `Checks` ruleset targets every repository of the organization, so a repository needs no enrolment to be checked. For repositories that deploy Workers or publish npm packages, add the repository to the include lists of the `Deploy plan` and `Deploy` rulesets (which also lock `deployments`).
 3. Open a pull request into the default branch from a branch of the repository: `Deploy plan` creates `deployments` and opens the standing pull request (`main` into `deployments`), whose first run waits for one maintainer approval.
 
 ## Where to look
