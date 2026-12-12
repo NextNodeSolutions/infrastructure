@@ -15,8 +15,13 @@ import { publishesToNpm } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderFailure } from '../domain/deploy-summary.ts'
 import { decodeDeployEntry } from '../domain/deployable.ts'
+import { decodeDeployEnvironment } from '../domain/environment.ts'
 import { refuseUnlessDeploying } from '../domain/occasion.ts'
-import { DEPLOY_WORKFLOW_PATH, NPM_WORKFLOW } from '../domain/platform.ts'
+import {
+	DEPLOY_WORKFLOW_PATH,
+	NPM_WORKFLOW,
+	RELEASE_ENVIRONMENT_VARIABLE,
+} from '../domain/platform.ts'
 
 import { committedSubject } from './release-subject.ts'
 
@@ -104,6 +109,18 @@ export async function prepareRelease(
 ): Promise<PreparedRelease> {
 	refuseUnlessDeploying(event)
 	const requested = requestedDeployable()
+	if (!isNpmWorkflow()) {
+		const rawEnvironment = requiredVariable(RELEASE_ENVIRONMENT_VARIABLE)
+		const expectedEnvironment = decodeDeployEnvironment(
+			rawEnvironment,
+			RELEASE_ENVIRONMENT_VARIABLE,
+		)
+		if (requested.environment !== expectedEnvironment) {
+			throw new Error(
+				`${requested.name}: this release job targets ${expectedEnvironment}, not ${requested.environment ?? 'package'}`,
+			)
+		}
+	}
 	const root = programRoot()
 	const target = { name: requested.name, commit: event.headSha }
 	const refuseStaleRelease = (): Promise<void> =>

@@ -7,7 +7,7 @@
 # deploys that push and nothing else: on any other push the program asks for no build and
 # no release, and a release started anyway refuses. Deploy plan keeps every repository's
 # deploy.yml to the caller the program writes, and the vault and Tailscale admit only
-# this file at main, called on a push to main.
+# this file at main, called on a push to main in one of its GitHub environments.
 # The jobs are split by what they hold. Discover and Build read and run the project and
 # hold a token that only reads. Release holds what can deploy, and neither checks out,
 # installs nor runs anything of the project.
@@ -42,6 +42,9 @@ jobs:
         outputs:
             node: ${{ steps.discover.outputs.node }}
             builds: ${{ steps.discover.outputs.builds }}
+            release_dev: ${{ steps.discover.outputs.release_dev }}
+            release_staging: ${{ steps.discover.outputs.release_staging }}
+            release_production: ${{ steps.discover.outputs.release_production }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -107,13 +110,15 @@ jobs:
                   overwrite: true
                   retention-days: 7
 
-    release:
+    release-dev:
         name: Release ${{ matrix.name }}
         needs: [discover, build]
-        if: ${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.builds != '[]' }}
+        if: ${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.release_dev != '[]' }}
         runs-on: ubuntu-24.04
         timeout-minutes: 30
+        environment: development
         permissions:
+            actions: read
             contents: read
             deployments: write
             id-token: write
@@ -121,7 +126,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.discover.outputs.builds) }}
+                include: ${{ fromJSON(needs.discover.outputs.release_dev) }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -140,18 +145,134 @@ jobs:
               env:
                   GITHUB_TOKEN: ${{ github.token }}
                   DEPLOYABLE: ${{ toJSON(matrix) }}
+                  RELEASE_ENVIRONMENT: dev
               run: node "$PROGRAM/src/cli.ts" deploy-verify
             - if: steps.verify.outputs.vault == 'true'
               uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
               with:
-                  oauth-client-id: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_CLIENT_ID }}
-                  audience: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_AUDIENCE }}
-                  tags: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_TAGS }}
+                  oauth-client-id: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_DEV_CLIENT_ID }}
+                  audience: api.tailscale.com/${{ vars.NEXTNODE_DEPLOY_TAILSCALE_DEV_CLIENT_ID }}
+                  tags: tag:ci-dev
                   use-cache: 'false'
                   version: 1.106.4
             - env:
                   GITHUB_TOKEN: ${{ github.token }}
                   DEPLOYABLE: ${{ toJSON(matrix) }}
+                  RELEASE_ENVIRONMENT: dev
+                  PROGRAM: ${{ steps.verify.outputs.program }}
+                  NEXTNODE_DEPLOY_INFISICAL_URL: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL }}
+                  NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID }}
+                  NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID }}
+                  NEXTNODE_APP_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_APP_INFISICAL_IDENTITY_ID }}
+                  NEXTNODE_APP_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_APP_INFISICAL_PROJECT_ID }}
+              run: node "$PROGRAM/src/cli.ts" deploy-release
+
+    release-staging:
+        name: Release ${{ matrix.name }}
+        needs: [discover, build]
+        if: ${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.release_staging != '[]' }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        environment: staging
+        permissions:
+            actions: read
+            contents: read
+            deployments: write
+            id-token: write
+            packages: write
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.discover.outputs.release_staging) }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  repository: ${{ job.workflow_repository }}
+                  ref: ${{ job.workflow_sha }}
+                  path: ${{ env.PROGRAM }}
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: ${{ env.PROGRAM }}/.node-version
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: ${{ matrix.name }}
+                  path: ${{ env.ARTIFACT }}
+            - id: verify
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  DEPLOYABLE: ${{ toJSON(matrix) }}
+                  RELEASE_ENVIRONMENT: staging
+              run: node "$PROGRAM/src/cli.ts" deploy-verify
+            - if: steps.verify.outputs.vault == 'true'
+              uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+              with:
+                  oauth-client-id: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_STAGING_CLIENT_ID }}
+                  audience: api.tailscale.com/${{ vars.NEXTNODE_DEPLOY_TAILSCALE_STAGING_CLIENT_ID }}
+                  tags: tag:ci-staging
+                  use-cache: 'false'
+                  version: 1.106.4
+            - env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  DEPLOYABLE: ${{ toJSON(matrix) }}
+                  RELEASE_ENVIRONMENT: staging
+                  PROGRAM: ${{ steps.verify.outputs.program }}
+                  NEXTNODE_DEPLOY_INFISICAL_URL: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL }}
+                  NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID }}
+                  NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID }}
+                  NEXTNODE_APP_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_APP_INFISICAL_IDENTITY_ID }}
+                  NEXTNODE_APP_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_APP_INFISICAL_PROJECT_ID }}
+              run: node "$PROGRAM/src/cli.ts" deploy-release
+
+    release-production:
+        name: Release ${{ matrix.name }}
+        needs: [discover, build]
+        if: ${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.release_production != '[]' }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        environment: production
+        permissions:
+            actions: read
+            contents: read
+            deployments: write
+            id-token: write
+            packages: write
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.discover.outputs.release_production) }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  repository: ${{ job.workflow_repository }}
+                  ref: ${{ job.workflow_sha }}
+                  path: ${{ env.PROGRAM }}
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: ${{ env.PROGRAM }}/.node-version
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: ${{ matrix.name }}
+                  path: ${{ env.ARTIFACT }}
+            - id: verify
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  DEPLOYABLE: ${{ toJSON(matrix) }}
+                  RELEASE_ENVIRONMENT: production
+              run: node "$PROGRAM/src/cli.ts" deploy-verify
+            - if: steps.verify.outputs.vault == 'true'
+              uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+              with:
+                  oauth-client-id: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_PROD_CLIENT_ID }}
+                  audience: api.tailscale.com/${{ vars.NEXTNODE_DEPLOY_TAILSCALE_PROD_CLIENT_ID }}
+                  tags: tag:ci-prod
+                  use-cache: 'false'
+                  version: 1.106.4
+            - env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  DEPLOYABLE: ${{ toJSON(matrix) }}
+                  RELEASE_ENVIRONMENT: production
                   PROGRAM: ${{ steps.verify.outputs.program }}
                   NEXTNODE_DEPLOY_INFISICAL_URL: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL }}
                   NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID }}

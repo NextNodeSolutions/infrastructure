@@ -2,12 +2,16 @@ import { needsVault } from './deploy-commands.ts'
 
 import type { Declaration } from './declaration.ts'
 import type { Deployable, DeployEntry } from './deployable.ts'
+import type { DeployEnvironment } from './environment.ts'
 import type { Executor } from './executor.ts'
 import type { Toolchain } from './toolchain.ts'
 
 export type DeployOutputs = {
 	readonly node: string
 	readonly builds: string
+	readonly release_dev: string
+	readonly release_staging: string
+	readonly release_production: string
 }
 
 export type VerifyOutputs = {
@@ -23,7 +27,13 @@ export type Deploying = {
 	readonly declared: readonly string[]
 }
 
-export const NOTHING_TO_DEPLOY: DeployOutputs = { node: '', builds: '[]' }
+export const NOTHING_TO_DEPLOY: DeployOutputs = {
+	node: '',
+	builds: '[]',
+	release_dev: '[]',
+	release_staging: '[]',
+	release_production: '[]',
+}
 
 const VAULT_NEEDED = 'true'
 
@@ -32,6 +42,15 @@ export function verifyOutputs(
 	kind: Declaration['kind'],
 ): VerifyOutputs {
 	return { program, vault: needsVault(kind) ? VAULT_NEEDED : '' }
+}
+
+function entriesFor(
+	entries: readonly DeployEntry[],
+	environment: DeployEnvironment,
+): string {
+	return JSON.stringify(
+		entries.filter(entry => entry.environment === environment),
+	)
 }
 
 export function deployOutputs(deploying: Deploying): DeployOutputs {
@@ -51,5 +70,8 @@ export function deployOutputs(deploying: Deploying): DeployOutputs {
 	return {
 		node: String(deploying.toolchain.nodeMajor),
 		builds: JSON.stringify(entries),
+		release_dev: entriesFor(entries, 'dev'),
+		release_staging: entriesFor(entries, 'staging'),
+		release_production: entriesFor(entries, 'production'),
 	}
 }

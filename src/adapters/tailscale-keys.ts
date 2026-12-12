@@ -1,9 +1,9 @@
 import { decoder } from '../domain/decode.ts'
-import { TAILSCALE_SERVER_TAG } from '../domain/hetzner-platform.ts'
 
 import { maskSecret } from './github.ts'
 import { fieldsOf, isSuccess, send } from './http.ts'
 
+import type { TailscaleServerTag } from '../domain/environment.ts'
 import type { HetznerCredentials } from '../domain/platform.ts'
 
 const OAUTH_TIMEOUT = 30_000
@@ -41,7 +41,10 @@ async function accessToken(credentials: Credentials): Promise<string> {
 export async function serverJoinKey(
 	credentials: Credentials,
 	hostname: string,
+	tags: readonly TailscaleServerTag[],
 ): Promise<string> {
+	if (!tags.length)
+		throw new Error(`Tailscale: no server tags specified for ${hostname}`)
 	const token = await accessToken(credentials)
 	const reply = await send({
 		method: 'POST',
@@ -54,7 +57,7 @@ export async function serverJoinKey(
 						reusable: false,
 						ephemeral: false,
 						preauthorized: true,
-						tags: [TAILSCALE_SERVER_TAG],
+						tags,
 					},
 				},
 			},

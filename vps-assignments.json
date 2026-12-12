@@ -1,10 +1,16 @@
 {
 	"canary-hetzner": {
+		"environments": ["dev", "production"],
 		"location": "hel1",
 		"server_type": "cx23",
 		"repositories": {
-			"1486808688": ["canary-hetzner.nextnode.fr"],
-			"1486844390": ["canary-hetzner-peer.nextnode.fr"]
+			"1486808688": {
+				"dev": ["dev.canary-hetzner.nextnode.fr"],
+				"production": ["canary-hetzner.nextnode.fr"]
+			},
+			"1486844390": {
+				"production": ["canary-hetzner-peer.nextnode.fr"]
+			}
 		}
 	}
 }

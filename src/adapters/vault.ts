@@ -1,4 +1,5 @@
 import { decoder } from '../domain/decode.ts'
+import { ENVIRONMENT_SPECS, PRODUCTION } from '../domain/environment.ts'
 import {
 	APP_VAULT_AUDIENCE,
 	APP_VAULT_VARIABLES,
@@ -16,6 +17,7 @@ import { identityToken } from './run-identity.ts'
 import { readTailnetStatus } from './tailscale.ts'
 import { until } from './wait.ts'
 
+import type { DeployEnvironment } from '../domain/environment.ts'
 import type {
 	CloudflareCredentials,
 	HetznerCredentials,
@@ -114,10 +116,14 @@ async function readSecret(
 async function openVault(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
-	audience?: string,
+	options?: { readonly audience?: string; readonly environment?: string },
 ): Promise<{ readonly vault: VaultConfig; readonly token: string }> {
 	const config = decodeVaultConfig(raw)
-	const vault = { ...config, audience: audience ?? config.audience }
+	const vault = {
+		...config,
+		audience: options?.audience ?? config.audience,
+		environment: options?.environment ?? config.environment,
+	}
 	maskSecret(vault.hostname)
 	maskSecret(vault.api)
 	refuseUntrustedTailnetHost(vault.hostname, await readTailnetStatus())
@@ -192,13 +198,22 @@ export function takeAppVaultConfig(): RawAppVault {
 	}
 }
 
+export type AppSecretVault = {
+	readonly identity: RunIdentity
+	readonly vault: RawVaultConfig
+	readonly appVault: RawAppVault
+}
+
 export async function appSecrets(
-	identity: RunIdentity,
-	platform: RawVaultConfig,
-	app: RawAppVault,
+	source: AppSecretVault,
 	names: readonly string[],
+	environment: DeployEnvironment = PRODUCTION,
 ): Promise<Readonly<Record<string, string>>> {
-	const { project, identity: appIdentity } = app
+	const {
+		identity,
+		vault: platform,
+		appVault: { project, identity: appIdentity },
+	} = source
 	if (!names.length) return {}
 	if (!project || !appIdentity)
 		throw new Error(
@@ -211,7 +226,10 @@ export async function appSecrets(
 	const { vault, token } = await openVault(
 		identity,
 		{ url: platform.url, project, identity: appIdentity },
-		APP_VAULT_AUDIENCE,
+		{
+			audience: APP_VAULT_AUDIENCE,
+			environment: ENVIRONMENT_SPECS[environment].vaultEnvironment,
+		},
 	)
 	return Object.fromEntries(
 		await Promise.all(

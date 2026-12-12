@@ -10,7 +10,6 @@ import {
 	R2_OBJECT_PERMISSIONS,
 	RANDOM_PROVIDER,
 	TAILSCALE_ARCHIVE_SHA256,
-	TAILSCALE_SERVER_TAG,
 	TAILSCALE_VERSION,
 	VPS_IMAGE,
 	VPS_PROGRAM,
@@ -21,6 +20,7 @@ import {
 	POSTGRES_ADMIN,
 	POSTGRES_APP,
 } from '../../src/domain/hetzner-release.ts'
+import { resolveHetzner } from '../../src/domain/nextnode-hetzner.ts'
 import { decodeNextnodeToml } from '../../src/domain/nextnode-toml.ts'
 import { hetznerOwnershipOf } from '../../src/domain/ownership.ts'
 import { STATE_BUCKET } from '../../src/domain/platform.ts'
@@ -89,7 +89,11 @@ function decodeHetznerDeclaration(
 	if (declared.kind !== 'hetzner') {
 		throw new Error('expected hetzner declaration')
 	}
-	return declared
+	const production = resolveHetzner(declared, 'production')
+	if (!production) {
+		throw new Error('expected production hetzner declaration')
+	}
+	return production
 }
 
 describe('Hetzner nextnode.toml declarations and service graph', () => {
@@ -122,6 +126,7 @@ describe('Hetzner nextnode.toml declarations and service graph', () => {
 			postgres: undefined,
 			buckets: [],
 			variables: {},
+			approval: true,
 		})
 
 		const fullSingle = decodeHetznerDeclaration({
@@ -170,6 +175,7 @@ describe('Hetzner nextnode.toml declarations and service graph', () => {
 				{ binding: 'PRIVATE_ARCHIVE', hostname: undefined },
 			],
 			variables: { NODE_ENV: 'production', APP_NAME: 'shop' },
+			approval: true,
 		})
 
 		const explicitPostgres = decodeHetznerDeclaration({
@@ -595,10 +601,11 @@ describe('Hetzner nextnode.toml declarations and service graph', () => {
 describe('Hetzner assignments, resources, ownership, and Cloudflare proxy routes', () => {
 	const vpsConfig = {
 		'prod-1': {
+			environments: ['production'],
 			location: 'fsn1',
 			server_type: 'cx23',
 			repositories: {
-				'42': ['app.nextnode.fr'],
+				'42': { production: ['app.nextnode.fr'] },
 			},
 		},
 	}
@@ -637,6 +644,7 @@ describe('Hetzner assignments, resources, ownership, and Cloudflare proxy routes
 		).toEqual({
 			id: 'prod-1',
 			name: 'nextnode-vps-prod-1',
+			environments: ['production'],
 			location: 'fsn1',
 			serverType: 'cx23',
 		})
@@ -667,9 +675,12 @@ describe('Hetzner assignments, resources, ownership, and Cloudflare proxy routes
 			[
 				{
 					'prod-1': {
+						environments: ['production'],
 						location: 'us-east',
 						server_type: 'cx23',
-						repositories: { '42': ['app.nextnode.fr'] },
+						repositories: {
+							'42': { production: ['app.nextnode.fr'] },
+						},
 					},
 				},
 				'vps-assignments.json: location must be one of fsn1, nbg1, hel1',
@@ -677,9 +688,12 @@ describe('Hetzner assignments, resources, ownership, and Cloudflare proxy routes
 			[
 				{
 					'prod-1': {
+						environments: ['production'],
 						location: 'fsn1',
 						server_type: 'huge99',
-						repositories: { '42': ['app.nextnode.fr'] },
+						repositories: {
+							'42': { production: ['app.nextnode.fr'] },
+						},
 					},
 				},
 				'vps-assignments.json: server_type must be one of cx23, cx33, cx43, cpx22, cpx32, cpx42',
@@ -687,13 +701,16 @@ describe('Hetzner assignments, resources, ownership, and Cloudflare proxy routes
 			[
 				{
 					'prod-1': {
+						environments: ['production'],
 						location: 'fsn1',
 						server_type: 'cx23',
 						extra: true,
-						repositories: { '42': ['app.nextnode.fr'] },
+						repositories: {
+							'42': { production: ['app.nextnode.fr'] },
+						},
 					},
 				},
-				'vps-assignments.json: prod-1 does not take extra. It takes: location, server_type, repositories',
+				'vps-assignments.json: prod-1 does not take extra. It takes: environments, location, server_type, repositories',
 			],
 		] as const) {
 			expect(() =>
@@ -706,6 +723,8 @@ describe('Hetzner assignments, resources, ownership, and Cloudflare proxy routes
 		const deployable = {
 			name: 'portal',
 			kind: 'hetzner' as const,
+			environment: 'production' as const,
+			approval: true,
 			directory: '.',
 			package: 'portal',
 		}
@@ -886,7 +905,6 @@ describe('Hetzner cloud-init bootstrap and pinned platform artifacts', () => {
 
 	it('pins Hetzner tool archives, images, and Pulumi providers with SHA-256 digests', () => {
 		const sha256 = /^[0-9a-f]{64}$/
-		expect(TAILSCALE_SERVER_TAG).toBe('tag:server')
 		expect(TAILSCALE_ARCHIVE_SHA256).toMatch(sha256)
 		expect(CADDY_IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/)
 		expect(VPS_IMAGE).toMatch(/^\d+$/)

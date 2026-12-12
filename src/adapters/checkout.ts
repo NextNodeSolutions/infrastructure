@@ -10,8 +10,9 @@ import { readToolchain } from '../domain/toolchain.ts'
 
 import { hasFile, readManifest } from './files.ts'
 import { listWorkspace } from './pnpm.ts'
-import { subjectFrom } from './subject-reader.ts'
+import { subjectForFrom, subjectsFrom } from './subject-reader.ts'
 
+import type { DeployEnvironment } from '../domain/environment.ts'
 import type { Executor } from '../domain/executor.ts'
 import type { Manifest } from '../domain/manifest.ts'
 import type { Subject } from '../domain/subject.ts'
@@ -75,12 +76,26 @@ export async function declaringDirectories(
 		.filter(directory => hasFile(join(project, declarationFile(directory))))
 }
 
-export function readSubject(
+export function readSubjects(
 	project: string,
 	repository: string,
 	directory: string,
-): Promise<Subject> {
-	return subjectFrom(repository, directory, file =>
+): Promise<readonly Subject[]> {
+	return subjectsFrom(repository, directory, file =>
 		Promise.resolve(readFileSync(join(project, file), 'utf8')),
+	)
+}
+
+export function readSubjectFor(
+	project: string,
+	repository: string,
+	directory: string,
+	environment: DeployEnvironment | undefined,
+): Promise<Subject> {
+	return subjectForFrom(
+		repository,
+		directory,
+		file => Promise.resolve(readFileSync(join(project, file), 'utf8')),
+		environment,
 	)
 }

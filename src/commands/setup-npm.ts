@@ -3,7 +3,7 @@ import { basename, resolve } from 'node:path'
 import {
 	declaringDirectories,
 	readCheckout,
-	readSubject,
+	readSubjects,
 } from '../adapters/checkout.ts'
 import { directoriesTracking, originUrl } from '../adapters/git.ts'
 import {
@@ -41,11 +41,13 @@ async function declaredPackages(
 		readCheckout(project),
 		checkout => directoriesTracking(NEXTNODE_FILE, checkout.project),
 	)
-	const subjects = await Promise.all(
-		directories.map(directory =>
-			readSubject(project, basename(repository), directory),
-		),
-	)
+	const subjects = (
+		await Promise.all(
+			directories.map(directory =>
+				readSubjects(project, basename(repository), directory),
+			),
+		)
+	).flat()
 	return subjects
 		.filter(subject => publishesToNpm(subject.declaration.kind))
 		.map(publishedAs)

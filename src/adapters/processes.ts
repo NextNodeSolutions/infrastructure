@@ -105,7 +105,7 @@ export function succeeds(command: Command, cwd: string): Promise<boolean> {
 
 export type InputExchange = {
 	readonly cwd: string
-	readonly environment: ToolEnvironment
+	readonly environment?: ToolEnvironment
 	readonly input: Iterable<string | Buffer> | AsyncIterable<string | Buffer>
 	readonly timeoutMs: number
 	readonly proof?: string

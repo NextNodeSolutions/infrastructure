@@ -1,7 +1,8 @@
 import { workerVersionMessage } from '../adapters/cloudflare-api.ts'
 import { branchTip, readFileAt } from '../adapters/github-api.ts'
-import { subjectFrom } from '../adapters/subject-reader.ts'
+import { subjectForFrom, subjectsFrom } from '../adapters/subject-reader.ts'
 import { refuseSharedNames } from '../domain/deployable.ts'
+import { PRODUCTION } from '../domain/environment.ts'
 import { linked, linksOf } from '../domain/links.ts'
 
 import type { Account } from '../adapters/cloudflare-api.ts'
@@ -32,10 +33,11 @@ async function committedWorkerHealthPath(
 			`the Worker version commit ${message} could not be resolved`,
 		)
 	}
-	const { deployable, declaration } = await subjectFrom(
+	const { deployable, declaration } = await subjectForFrom(
 		repository,
 		expected.directory,
 		file => readFileAt(api, file, commit),
+		expected.environment,
 	)
 	if (declaration.kind !== 'worker' || deployable.name !== expected.name) {
 		throw new Error(
@@ -77,28 +79,45 @@ export async function restoredWorkerHealthPath(
 
 // What the commit deploys from the requested directory, read through the API. The matrix
 // entry is a request: the release goes on only when the commit derives the same
-// deployable from that directory, and it links the addresses the commit declares in the
-// sibling directories, never an address discovery computed.
+// deployable and environment from that directory, and it links the addresses the commit
+// declares in the sibling directories for that same environment.
 export async function committedSubject(
 	api: GitHub,
 	event: PushEvent,
 	requested: DeployEntry,
 ): Promise<Subject> {
 	const { directory } = requested
-	const committed = (declaring: string): Promise<Subject> =>
-		subjectFrom(event.repository, declaring, file =>
-			readFileAt(api, file, event.headSha),
-		)
-	const subject = await committed(directory)
-	const { name, kind } = subject.deployable
-	if (name !== requested.name || kind !== requested.kind) {
+	const readAtHead = (file: string): Promise<string> =>
+		readFileAt(api, file, event.headSha)
+	const subject = await subjectForFrom(
+		event.repository,
+		directory,
+		readAtHead,
+		requested.environment,
+	)
+	const { name, kind, environment } = subject.deployable
+	if (
+		name !== requested.name ||
+		kind !== requested.kind ||
+		environment !== requested.environment
+	) {
 		throw new Error(
 			`The commit deploys ${directory} as the ${kind} ${name}, and this job was asked for the ${requested.kind} ${requested.name}`,
 		)
 	}
 	if (kind === 'package') return subject
-	const siblings = await Promise.all(requested.siblings.map(committed))
-	const repository = [subject, ...siblings]
+	const siblings = (
+		await Promise.all(
+			requested.siblings.map(declaring =>
+				subjectsFrom(event.repository, declaring, readAtHead),
+			),
+		)
+	).flat()
+	const targetEnvironment = environment ?? PRODUCTION
+	const sameEnvironmentSiblings = siblings.filter(
+		entry => entry.deployable.environment === targetEnvironment,
+	)
+	const repository = [subject, ...sameEnvironmentSiblings]
 	refuseSharedNames(repository.map(entry => entry.deployable))
-	return linked(subject, linksOf(repository))
+	return linked(subject, linksOf(repository, targetEnvironment))
 }

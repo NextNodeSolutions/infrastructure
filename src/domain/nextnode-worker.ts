@@ -1,4 +1,10 @@
-import { PRODUCTION } from './declaration.ts'
+import {
+	decodeBinding,
+	decodeVariables,
+	decodeWorkerEnvironments,
+	environmentNames,
+	inside,
+} from './nextnode-environments.ts'
 
 import type {
 	Assets,
@@ -6,14 +12,11 @@ import type {
 	Cache,
 	Database,
 	WorkerDeclaration,
+	WorkerFileDeclaration,
 } from './declaration.ts'
-import type { Decoder, Fields } from './decode.ts'
-import type { Refusal } from './refusal.ts'
-
-export type Decoding = {
-	readonly decode: Decoder
-	readonly refuse: (message: string) => Refusal
-}
+import type { Fields } from './decode.ts'
+import type { DeployEnvironment } from './environment.ts'
+import type { Decoding } from './nextnode-environments.ts'
 
 // Wrangler's own keys, with Wrangler's meaning, so the file is also the Worker's local
 // configuration. A key that names the Worker, the account or a resource is absent: the
@@ -37,17 +40,16 @@ const ASSET_OPTIONS = [
 	'html_handling',
 ] as const
 const DEFAULT_HEALTH_PATH = '/'
-
-const HOSTNAME =
-	/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
 const COMPATIBILITY_DATE = /^\d{4}-\d{2}-\d{2}$/
-export const ENVIRONMENT_NAME = /^[A-Z][A-Z0-9_]*$/
-const BINDING = /^[A-Z](?:[A-Z0-9_]*[A-Z0-9])?$/
 
-export function decodeWorker(
-	fields: Fields,
-	decoding: Decoding,
-): WorkerDeclaration {
+type WorkerCore = {
+	readonly main: string | undefined
+	readonly assets: Assets | undefined
+	readonly compatibilityDate: string
+	readonly cache: Cache | undefined
+}
+
+function decodeWorkerCore(fields: Fields, decoding: Decoding): WorkerCore {
 	const { decode, refuse } = decoding
 	const main = optionalPath(fields, 'main', decoding)
 	const assets = decodeAssets(fields, decoding)
@@ -59,6 +61,24 @@ export function decodeWorker(
 	const compatibilityDate = decode.string(fields, 'compatibility_date')
 	if (!COMPATIBILITY_DATE.test(compatibilityDate))
 		throw refuse('compatibility_date must be a date written YYYY-MM-DD')
+	const cache = decodeCache(fields, decoding)
+	if (!main && cache) {
+		throw refuse(
+			'a Worker of static assets has no code for [cache] to stand in front of: add main or remove [cache]',
+		)
+	}
+	return { main, assets, compatibilityDate, cache }
+}
+
+export function decodeWorker(
+	fields: Fields,
+	decoding: Decoding,
+): WorkerFileDeclaration {
+	const { decode, refuse } = decoding
+	const { main, assets, compatibilityDate, cache } = decodeWorkerCore(
+		fields,
+		decoding,
+	)
 	const databases = decode
 		.records(fields, 'd1_databases')
 		.map(entry => decodeDatabase(entry, decoding))
@@ -73,12 +93,6 @@ export function decodeWorker(
 		assets?.options.binding,
 		refuse,
 	)
-	const cache = decodeCache(fields, decoding)
-	if (!main && cache) {
-		throw refuse(
-			'a Worker of static assets has no code for [cache] to stand in front of: add main or remove [cache]',
-		)
-	}
 	return {
 		kind: 'worker',
 		main,
@@ -90,8 +104,28 @@ export function decodeWorker(
 		secrets,
 		databases,
 		buckets,
-		domain: decodeDomain(fields, decoding),
+		environments: decodeWorkerEnvironments(
+			fields,
+			variables,
+			secrets,
+			decoding,
+		),
 		healthPath: decodeHealthPath(fields, decoding),
+	}
+}
+
+export function resolveWorker(
+	file: WorkerFileDeclaration,
+	environment: DeployEnvironment,
+): WorkerDeclaration | undefined {
+	const target = file.environments[environment]
+	if (!target) return undefined
+	const { environments: _environments, ...shared } = file
+	return {
+		...shared,
+		variables: target.variables,
+		domain: target.domain,
+		approval: target.approval,
 	}
 }
 
@@ -111,23 +145,6 @@ function refuseUnusableBindings(
 			'a Worker of static assets has no code to bind a database, a bucket or a secret to: add main',
 		)
 	}
-}
-
-// A path of the file stays inside the directory the file lives in: the build reads what
-// it names, so a path that climbs out would reach another package's files.
-export function inside(
-	path: string,
-	key: string,
-	refuse: Decoding['refuse'],
-): string {
-	const leaves =
-		path === '' ||
-		path.startsWith('/') ||
-		path.includes('\\') ||
-		path.split('/').includes('..')
-	if (leaves)
-		throw refuse(`${key} must be a path inside the file's directory`)
-	return path
 }
 
 function optionalPath(
@@ -166,19 +183,6 @@ function decodeCache(fields: Fields, { decode }: Decoding): Cache | undefined {
 	return { enabled: decode.boolean(cache, 'enabled') }
 }
 
-export function decodeBinding(
-	entry: Fields,
-	{ decode, refuse }: Decoding,
-): string {
-	const binding = decode.string(entry, 'binding')
-	if (!BINDING.test(binding)) {
-		throw refuse(
-			`the binding ${binding} must be written in capitals, digits and underscores, and end with a capital or a digit`,
-		)
-	}
-	return binding
-}
-
 function decodeDatabase(entry: Fields, decoding: Decoding): Database {
 	decoding.decode.onlyKeys(
 		entry,
@@ -194,44 +198,6 @@ function decodeDatabase(entry: Fields, decoding: Decoding): Database {
 function decodeBucket(entry: Fields, decoding: Decoding): Bucket {
 	decoding.decode.onlyKeys(entry, ['binding'], 'an entry of r2_buckets')
 	return { binding: decodeBinding(entry, decoding) }
-}
-
-export function decodeVariables(
-	fields: Fields,
-	{ decode }: Decoding,
-): Readonly<Record<string, string>> {
-	return decode.stringRecord(fields.vars ?? {}, 'vars')
-}
-
-export function decodeDomain(
-	fields: Fields,
-	{ decode, refuse }: Decoding,
-): string | undefined {
-	const environments = decode.optionalRecord(fields, 'environments')
-	if (!environments) return undefined
-	decode.onlyKeys(environments, [PRODUCTION], 'environments')
-	const production = decode.optionalRecord(environments, PRODUCTION)
-	if (!production) return undefined
-	decode.onlyKeys(production, ['domain'], `environments.${PRODUCTION}`)
-	const domain = decode.string(production, 'domain')
-	if (!HOSTNAME.test(domain)) {
-		throw refuse(
-			`environments.${PRODUCTION}.domain must be a hostname in lowercase`,
-		)
-	}
-	return domain
-}
-
-export function environmentNames(
-	fields: Fields,
-	key: string,
-	label: string,
-	{ decode, refuse }: Decoding,
-): readonly string[] {
-	const names = decode.strings(fields, key, label)
-	if (names.some(name => !ENVIRONMENT_NAME.test(name)))
-		throw refuse(`${label} must list uppercase environment variable names`)
-	return names
 }
 
 // Wrangler's own table, so local Wrangler commands know the names: a release reads the

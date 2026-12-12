@@ -9,7 +9,7 @@ import { deployOutputs, NOTHING_TO_DEPLOY } from '../domain/deploy-outputs.ts'
 import {
 	NOT_DEFAULT_BRANCH,
 	NOTHING_DECLARED,
-	renderLinks,
+	renderLinksByEnvironment,
 	renderRelease,
 } from '../domain/deploy-summary.ts'
 import { deploys } from '../domain/occasion.ts'
@@ -88,6 +88,13 @@ export async function deployDiscover(): Promise<void> {
 			.map(row => row.deployable.package)
 		writeOutputs({ packages: JSON.stringify(packages) })
 	}
+	const declaredDirectories = [
+		...new Set(
+			rows
+				.filter(({ deployable }) => deployable.kind !== 'package')
+				.map(({ deployable }) => deployable.directory),
+		),
+	]
 	writeOutputs(
 		deployOutputs({
 			toolchain: checkout.toolchain,
@@ -95,9 +102,7 @@ export async function deployDiscover(): Promise<void> {
 			deployables: rows
 				.filter(row => row.verdict.deploys)
 				.map(row => row.deployable),
-			declared: rows
-				.filter(({ deployable }) => deployable.kind !== 'package')
-				.map(({ deployable }) => deployable.directory),
+			declared: declaredDirectories,
 		}),
 	)
 	writeSummary(
@@ -105,6 +110,6 @@ export async function deployDiscover(): Promise<void> {
 			commit: event.headSha,
 			rows,
 			programRevision: await revisionAt(programRoot()),
-		}) + renderLinks(surveyed.links),
+		}) + renderLinksByEnvironment(surveyed.links),
 	)
 }

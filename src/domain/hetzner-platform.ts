@@ -1,4 +1,3 @@
-export const TAILSCALE_SERVER_TAG = 'tag:server'
 export const TAILSCALE_VERSION = '1.106.4'
 export const TAILSCALE_ARCHIVE_SHA256 =
 	'b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1'

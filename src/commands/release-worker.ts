@@ -145,10 +145,9 @@ export async function releaseWorker(
 	const fetched = await readWorkerCredentials(plan, context)
 	const account = accountOf(fetched.credentials)
 	const secrets = await appSecrets(
-		context.identity,
-		context.vault,
-		context.appVault,
+		context,
 		declaration.secrets,
+		deployable.environment,
 	)
 	const { tags, backend, isFirstHostnameAttachment } = await claimWorker(
 		account,

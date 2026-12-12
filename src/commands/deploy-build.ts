@@ -8,7 +8,7 @@ import {
 	packedTarball,
 	scratchDirectory,
 } from '../adapters/artifact-files.ts'
-import { readSubject } from '../adapters/checkout.ts'
+import { readSubjectFor, readSubjects } from '../adapters/checkout.ts'
 import { buildEnvironment, requiredVariable } from '../adapters/environment.ts'
 import { readPushEvent } from '../adapters/event.ts'
 import { inGroup, writeSummary } from '../adapters/github.ts'
@@ -26,8 +26,8 @@ import {
 	pack,
 } from '../domain/deploy-commands.ts'
 import {
-	renderFailure,
 	renderBuilt,
+	renderFailure,
 	stagedWorker,
 } from '../domain/deploy-summary.ts'
 import { declarationFile } from '../domain/deployable.ts'
@@ -71,10 +71,17 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 	const root = programRoot()
 	await installDependencies(root, installProfileOf(entry.kind, 'build'))
 	const { repository } = readPushEvent()
-	const declared = (directory: string): ReturnType<typeof readSubject> =>
-		readSubject(project, repository, directory)
-	const subject = await declared(entry.directory)
-	await buildProject(project, entry, subject, declared)
+	const subject = await readSubjectFor(
+		project,
+		repository,
+		entry.directory,
+		entry.environment,
+	)
+	const readSiblingSubjects = (
+		directory: string,
+	): ReturnType<typeof readSubjects> =>
+		readSubjects(project, repository, directory)
+	await buildProject(project, entry, subject, readSiblingSubjects)
 	const staging = {
 		programRoot: root,
 		name: entry.name,
@@ -90,15 +97,17 @@ async function buildAndStage(entry: DeployEntry): Promise<readonly Fact[]> {
 async function buildProject(
 	project: string,
 	entry: DeployEntry,
-	subject: Awaited<ReturnType<typeof readSubject>>,
-	declared: (directory: string) => ReturnType<typeof readSubject>,
+	subject: Awaited<ReturnType<typeof readSubjectFor>>,
+	readSiblingSubjects: (directory: string) => ReturnType<typeof readSubjects>,
 ): Promise<void> {
 	const commands = deployableBuild(entry, subject.manifest.scripts)
 	switch (subject.declaration.kind) {
 		case 'worker': {
-			const siblings = await Promise.all(entry.siblings.map(declared))
+			const siblings = (
+				await Promise.all(entry.siblings.map(readSiblingSubjects))
+			).flat()
 			const environment = buildEnvironment(
-				linksOf([subject, ...siblings]),
+				linksOf([subject, ...siblings], entry.environment),
 			)
 			await inGroup('Install dependencies', () =>
 				stream(INSTALL, project),

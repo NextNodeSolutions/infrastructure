@@ -54,6 +54,7 @@ export type DeploymentRecord = {
 	readonly environment: string
 	readonly commit: string
 	readonly description: string
+	readonly isProduction: boolean
 }
 
 export async function createDeployment(
@@ -66,7 +67,7 @@ export async function createDeployment(
 		description: record.description,
 		auto_merge: false,
 		required_contexts: [],
-		production_environment: true,
+		production_environment: record.isProduction,
 	})
 	if (!isSuccess(reply))
 		throw refusedBy(reply, `record a deployment of ${record.environment}`)
