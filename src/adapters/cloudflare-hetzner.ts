@@ -134,3 +134,17 @@ export async function attachPublicBucket(
 		'custom domain',
 	)
 }
+
+export async function isApiTokenActive(
+	account: Account,
+	tokenId: string,
+): Promise<boolean> {
+	const reply = await ask(
+		account,
+		'GET',
+		`/user/tokens/${encodeURIComponent(tokenId)}`,
+	)
+	if (reply.status === NOT_FOUND) return false
+	const token = resultOf(reply, `read API token ${tokenId}`, 'API token')
+	return decode.optionalString(token, 'status') === 'active'
+}
