@@ -56,7 +56,7 @@ sequenceDiagram
 
 Each job checks out this repository at `job.workflow_repository` and `job.workflow_sha` beside the project checkout. A branch under test therefore runs its own program, and `main` runs `main`, with no separate artifact to publish or tag to bump. Because `actions/checkout` only writes inside the workspace, [src/cli.ts](../src/cli.ts) immediately moves the program directory to `RUNNER_TEMP` before importing the rest of the code, so project linters, formatters, and test runners never scan platform files.
 
-Node loads the TypeScript sources directly with type stripping and no build step. Check commands (`discover`, `check`, `build`) have zero third-party dependencies and install nothing. Deploy commands that read `nextnode.toml`, sign provenance, or talk to Cloudflare/Pulumi install the program's own dependencies after leaving the project tree, from this repository's lockfile, using the pnpm pinned in this repository's `package.json`, with `--frozen-lockfile --prod --ignore-scripts`:
+Node loads the TypeScript sources directly with type stripping and no build step. Check commands (`discover`, `check`, `ready`, `build`) have zero third-party dependencies and install nothing. Deploy commands that read `nextnode.toml`, sign provenance, or talk to Cloudflare/Pulumi install the program's own dependencies after leaving the project tree, from this repository's lockfile, using the pnpm pinned in this repository's `package.json`, with `--frozen-lockfile --prod --ignore-scripts`:
 
 - **`plain` profile** (`--no-optional`): installs core runtime dependencies (TOML parsing and Sigstore signing) for `deploy-plan`, `deploy-discover`, `deploy-verify`, Hetzner image builds, and package builds and releases.
 - **`deploying` profile**: includes the optional providers and deployment tools used by Worker builds and Worker or Hetzner releases.
@@ -90,13 +90,13 @@ sequenceDiagram
             P->>N: run pnpm at the declared version to list selected packages
             P->>R: read the manifest of each selected package
         end
-        P->>P: add workspace root repository-wide checks and the security audit
-        P->>G: write node, checks, and build outputs
-        P->>G: write summary with selection reason, packages, repository-wide checks, and program revision
+        P->>P: split checks into security, quality, and merge matrices
+        P->>G: write node, security, quality, merge, mergeNames, and build outputs
+        P->>G: write summary with selection reason, packages, repository-wide checks, merge gate, and program revision
     end
 ```
 
-Discover validates the root `package.json` before fetching pnpm (via `npm exec --package=pnpm@<version>`), so a bad `packageManager` or `engines.node` always fails with a clear file annotation. Its outputs (`node`, `checks`, `build`) are the contract with downstream jobs. Each matrix entry in `checks` carries a `kind` (`script` or `audit`); script entries and `build` also carry the detected `executor`. Every output is strictly single-line; values containing line breaks are refused by [src/adapters/github.ts](../src/adapters/github.ts).
+Discover validates the root `package.json` before fetching pnpm (via `npm exec --package=pnpm@<version>`), so a bad `packageManager` or `engines.node` always fails with a clear file annotation. Its outputs (`node`, `security`, `quality`, `merge`, `mergeNames`, `build`) are the contract with downstream jobs. Each matrix entry carries a `kind` (`script` or `audit`); script entries and `build` also carry the detected `executor`. `mergeNames` carries only the JSON list of merge check names so the `Ready for review` job stays well below Linux's single environment variable limit even at GitHub's matrix cap. Every output is strictly single-line; values containing line breaks are refused by [src/adapters/github.ts](../src/adapters/github.ts).
 
 #### Which packages run
 
@@ -120,6 +120,17 @@ Two filters apply in `Checks` (and not in `Deploy`):
 - Test-only changes (`**/*.{test,spec}.*`) select the changed package without propagating to its dependents.
 
 Package selection applies to package-scoped checks and `build` only. Repository-wide root checks (declared at a workspace root and marked `isRepositoryWide` in [src/domain/checks.ts](../src/domain/checks.ts), such as `proof:check`) and the platform `Security audit` are always included whenever a root `package.json` exists.
+
+### Ready for review and merge checks
+
+Checks in [src/domain/checks.ts](../src/domain/checks.ts) belong to two stages: `quality` (runs on every push, drafts included) and `merge` (runs once the pull request is ready for review). `Security audit` always runs in its own `security` matrix on every push.
+
+When `merge` is non-empty, `Ready for review` runs once before the `merge` matrix expands (a point-in-time check). It checks out nothing of the project, uses `contents: read` and `pull-requests: read`, and reads the pull request's live `draft` boolean from the GitHub API rather than from the event payload — because a re-run keeps the event payload of the first attempt.
+
+- On a draft pull request, `Ready for review` fails with an annotation naming the deferred checks and how to run them, and the `merge` matrix is skipped. Failing is required by GitHub's ruleset semantics: ruleset-required workflows run only on `opened`, `synchronize`, and `reopened`, never on `ready_for_review`, and a ruleset reads the run's conclusion. Skipping the gate on a draft would produce a green run that lets the pull request merge unchecked the moment it is marked ready.
+- Once the pull request is marked ready for review, re-running the failed jobs of that run (`rerun-failed-jobs`) re-runs `Ready for review` and expands the `merge` matrix without re-running already-green `Security`, `Code quality`, or `Build` jobs; pushing a new commit runs a fresh workflow where `Ready for review` passes and `merge` runs immediately.
+- If a pull request is converted back to draft after `Ready for review` already passed, queued merge jobs or a failed merge job retry may still run, while GitHub itself blocks merging any draft pull request.
+- When `merge` is empty, `Ready for review` and `merge` are both skipped so draft pull requests without merge-stage checks stay green. On a non-`pull_request` `workflow_call` run, `Ready for review` passes directly and runs `merge`; any `workflow_call` caller must still grant `contents: read` and `pull-requests: read` because GitHub validates reusable workflow job permissions before any job starts.
 
 ### Check and Build
 
@@ -146,20 +157,22 @@ sequenceDiagram
 | Workspace                   | `pnpm`   | `build` of the package's workspace dependencies when they declare one |
 | Workspace with `turbo.json` | `turbo`  | Whatever `turbo.json` `dependsOn` specifies, using Turborepo's graph  |
 
-A workspace root repository-wide check runs with the `single` executor from the repository root with no prior workspace builds, so its script builds what it needs. The `Build` job runs only after all `Check` jobs succeed (or are skipped) when at least one selected package declares `build`, executing builds in dependency order through the same executor table in [src/domain/commands.ts](../src/domain/commands.ts).
+A workspace root repository-wide check runs with the `single` executor from the repository root with no prior workspace builds, so its script builds what it needs. The `Build` job runs after `Security` succeeds and `Code quality` succeeds (or is skipped) when at least one selected package declares `build`, executing builds in dependency order through the same executor table in [src/domain/commands.ts](../src/domain/commands.ts).
 
 ### What a failure leaves
 
-| Outcome                                                       | On the pull request                                                                  |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Root `package.json` cannot be read, or a required field fails | Discover fails with an annotation on `package.json`. No downstream job starts.       |
-| A check fails                                                 | Its status is red, sibling checks finish (`fail-fast: false`), and Build is skipped. |
-| Build fails                                                   | The Build status is red.                                                             |
-| A newer push arrives on the pull request                      | The in-progress run is cancelled.                                                    |
-| No root `package.json`                                        | Discover is green, no other job runs, and the summary explains why.                  |
-| A dependency has a high or critical advisory                  | Security audit fails and prints the advisories and patched versions.                 |
-| No `pnpm-lock.yaml` beside root `package.json`                | Security audit fails with an annotation on `pnpm-lock.yaml`.                         |
-| The program hits an unexpected error                          | The job fails with an error annotation and the step log shows the failing command.   |
+| Outcome                                                       | On the pull request                                                                                                           |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Root `package.json` cannot be read, or a required field fails | Discover fails with an annotation on `package.json`. No downstream job starts.                                                |
+| Draft pull request with merge checks declared                 | Security, Code quality, and Build run; Ready for review fails, merge checks are skipped, and merge stays blocked until ready. |
+| A security or code quality check fails                        | Its status is red, sibling checks finish (`fail-fast: false`), and Build is skipped.                                          |
+| A merge check fails                                           | Its status is red, sibling merge checks finish (`fail-fast: false`), and merge is blocked.                                    |
+| Build fails                                                   | The Build status is red.                                                                                                      |
+| A newer push arrives on the pull request                      | The in-progress run is cancelled.                                                                                             |
+| No root `package.json`                                        | Discover is green, no other job runs, and the summary explains why.                                                           |
+| A dependency has a high or critical advisory                  | Security audit fails and prints the advisories and patched versions.                                                          |
+| No `pnpm-lock.yaml` beside root `package.json`                | Security audit fails with an annotation on `pnpm-lock.yaml`.                                                                  |
+| The program hits an unexpected error                          | The job fails with an error annotation and the step log shows the failing command.                                            |
 
 ## Deployments
 
@@ -169,11 +182,11 @@ A workspace root repository-wide check runs with the `single` executor from the 
 
 This boundary covers `Checks`. Deployment workflows preserve it for every job that runs the project and add a second boundary around credentialed jobs in [deployment.md](deployment.md#trust-boundary).
 
-| Trusted                                                               | Untrusted                                                                                                                     |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| The runner job with its read-only repository token (`contents: read`) | The project's code, dependencies and lifecycle scripts, `.npmrc`, workspace config, package names, script names, and lockfile |
+| Trusted                                                                                                                 | Untrusted                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| The runner job with its read-only repository token (`contents: read`, plus `pull-requests: read` on `Ready for review`) | The project's code, dependencies and lifecycle scripts, `.npmrc`, workspace config, package names, script names, and lockfile |
 
-Checkout steps set `persist-credentials: false`, and `Checks` requests no write permissions or OIDC identity token. Every project-controlled value crosses the boundary only as decoded JSON, as an element of a child-process argument array (never passed to a shell), or as an explicit `env` variable. No `run:` line interpolates a project value. Outputs and workflow commands pass exclusively through [src/adapters/github.ts](../src/adapters/github.ts), which rejects line breaks in outputs and escapes command properties and data.
+Checkout steps set `persist-credentials: false`, and `Checks` requests no write permissions or OIDC identity token. `Ready for review` checks out nothing of the project, reads `GITHUB_TOKEN` once via `takeGitHub` (removing it from `process.env`), reads the pull request number from GitHub's event payload, and queries only `GET /repos/<owner>/<repo>/pulls/<number>`. Every project-controlled value crosses the boundary only as decoded JSON, as an element of a child-process argument array (never passed to a shell), or as an explicit `env` variable. No `run:` line interpolates a project value. Outputs and workflow commands pass exclusively through [src/adapters/github.ts](../src/adapters/github.ts), which rejects line breaks in outputs and escapes command properties and data.
 
 The security audit must not be influenced by project configuration, so [src/adapters/audit.ts](../src/adapters/audit.ts) never executes `pnpm install` and never runs `pnpm audit` inside the project tree. It copies only `pnpm-lock.yaml` beside an empty `{}` `package.json` in a fresh directory under `RUNNER_TEMP` and runs `pnpm audit --audit-level high` there.
 

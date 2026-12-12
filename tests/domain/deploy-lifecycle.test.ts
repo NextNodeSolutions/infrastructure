@@ -77,6 +77,7 @@ const BASE_EVENT: PullRequestEvent = {
 	repositoryId: '999',
 	visibility: 'private',
 	defaultBranch: 'main',
+	number: 1,
 	baseRef: 'main',
 	headRef: 'feat/x',
 	headSha: 'abcdef1234567890',

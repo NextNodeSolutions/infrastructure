@@ -2,6 +2,10 @@
 # which jobs exist and how they depend on each other, and the actions it pins. Every
 # decision is made by the program under src/, which each job fetches at this file's
 # own commit and runs with one line.
+#
+# Security and Code quality run on every push, drafts included. The merge checks wait
+# behind Ready for review, which fails on a draft: a ruleset only reads the run's
+# conclusion, and a run that skipped them would let the pull request merge unchecked.
 name: Checks
 
 on:
@@ -25,7 +29,10 @@ jobs:
         timeout-minutes: 10
         outputs:
             node: ${{ steps.discover.outputs.node }}
-            checks: ${{ steps.discover.outputs.checks }}
+            security: ${{ steps.discover.outputs.security }}
+            quality: ${{ steps.discover.outputs.quality }}
+            merge: ${{ steps.discover.outputs.merge }}
+            mergeNames: ${{ steps.discover.outputs.mergeNames }}
             build: ${{ steps.discover.outputs.build }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,16 +52,16 @@ jobs:
             - id: discover
               run: node "$PROGRAM/src/cli.ts" discover
 
-    check:
+    security:
         name: ${{ matrix.name }}
         needs: discover
-        if: needs.discover.outputs.checks != '[]'
+        if: needs.discover.outputs.security != '[]'
         runs-on: ubuntu-24.04
         timeout-minutes: 30
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.discover.outputs.checks) }}
+                include: ${{ fromJSON(needs.discover.outputs.security) }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -69,16 +76,97 @@ jobs:
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version: ${{ needs.discover.outputs.node }}
-                  cache: ${{ matrix.kind != 'audit' && 'pnpm' || '' }}
-                  package-manager-cache: ${{ matrix.kind != 'audit' }}
+                  package-manager-cache: false
+            - env:
+                  CHECK: ${{ toJSON(matrix) }}
+              run: node "$PROGRAM/src/cli.ts" check
+
+    quality:
+        name: ${{ matrix.name }}
+        needs: discover
+        if: needs.discover.outputs.quality != '[]'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.discover.outputs.quality) }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  repository: ${{ job.workflow_repository }}
+                  ref: ${{ job.workflow_sha }}
+                  path: ${{ env.PROGRAM }}
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: ${{ needs.discover.outputs.node }}
+                  cache: pnpm
+            - env:
+                  CHECK: ${{ toJSON(matrix) }}
+              run: node "$PROGRAM/src/cli.ts" check
+
+    ready:
+        name: Ready for review
+        needs: discover
+        if: needs.discover.outputs.merge != '[]'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            pull-requests: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  repository: ${{ job.workflow_repository }}
+                  ref: ${{ job.workflow_sha }}
+                  path: ${{ env.PROGRAM }}
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: ${{ env.PROGRAM }}/.node-version
+            - env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  MERGE_NAMES: ${{ needs.discover.outputs.mergeNames }}
+              run: node "$PROGRAM/src/cli.ts" ready
+
+    merge:
+        name: ${{ matrix.name }}
+        needs: [discover, ready]
+        if: needs.discover.outputs.merge != '[]'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.discover.outputs.merge) }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  repository: ${{ job.workflow_repository }}
+                  ref: ${{ job.workflow_sha }}
+                  path: ${{ env.PROGRAM }}
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: ${{ needs.discover.outputs.node }}
+                  cache: pnpm
             - env:
                   CHECK: ${{ toJSON(matrix) }}
               run: node "$PROGRAM/src/cli.ts" check
 
     build:
         name: Build
-        needs: [discover, check]
-        if: ${{ !cancelled() && needs.discover.outputs.build != '' && (needs.check.result == 'success' || needs.check.result == 'skipped') }}
+        needs: [discover, security, quality]
+        if: ${{ !cancelled() && needs.discover.outputs.build != '' && needs.security.result == 'success' && (needs.quality.result == 'success' || needs.quality.result == 'skipped') }}
         runs-on: ubuntu-24.04
         timeout-minutes: 30
         steps:

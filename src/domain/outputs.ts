@@ -3,20 +3,29 @@ import type { Toolchain } from './toolchain.ts'
 
 export type Outputs = {
 	readonly node: string
-	readonly checks: string
+	readonly security: string
+	readonly quality: string
+	readonly merge: string
+	readonly mergeNames: string
 	readonly build: string
 }
 
 export const NOTHING_TO_CHECK: Outputs = {
 	node: '',
-	checks: '[]',
+	security: '[]',
+	quality: '[]',
+	merge: '[]',
+	mergeNames: '[]',
 	build: '',
 }
 
 export function outputsFor(toolchain: Toolchain, plan: Plan): Outputs {
 	return {
 		node: String(toolchain.nodeMajor),
-		checks: JSON.stringify(plan.checks),
+		security: JSON.stringify(plan.security),
+		quality: JSON.stringify(plan.quality),
+		merge: JSON.stringify(plan.merge),
+		mergeNames: JSON.stringify(plan.merge.map(check => check.name)),
 		build: plan.build ? JSON.stringify(plan.build) : '',
 	}
 }

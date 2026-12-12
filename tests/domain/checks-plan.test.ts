@@ -22,6 +22,7 @@ import {
 	decodeCheckEntry,
 	planFor,
 } from '../../src/domain/plan.ts'
+import { decodeMergeNames } from '../../src/domain/readiness.ts'
 import { causeOf, Refusal } from '../../src/domain/refusal.ts'
 import {
 	filterArguments,
@@ -31,6 +32,8 @@ import {
 } from '../../src/domain/selection.ts'
 import { renderSummary } from '../../src/domain/summary.ts'
 import { readToolchain } from '../../src/domain/toolchain.ts'
+
+import type { Check, Stage } from '../../src/domain/checks.ts'
 
 function captureRefusal(run: () => unknown): Refusal {
 	try {
@@ -198,6 +201,319 @@ describe('checks catalogue, planFor, and decoders', () => {
 		expect(hasBuildScript(['lint'])).toBe(false)
 	})
 
+	it('assigns exact stage and repository-wide metadata across all 7 catalogue scripts', () => {
+		const stages: readonly Stage[] = ['quality', 'merge']
+		expect(stages).toEqual(['quality', 'merge'])
+
+		const allKnown = [
+			'format',
+			'lint',
+			'format:check',
+			'type-check',
+			'test:unit',
+			'test:integration',
+			'test:e2e',
+			'proof:check',
+			'custom:script',
+			BUILD_SCRIPT,
+		]
+		const expected: readonly Check[] = [
+			{
+				script: 'lint',
+				label: 'Lint',
+				isRepositoryWide: false,
+				stage: 'quality',
+			},
+			{
+				script: 'format:check',
+				label: 'Format',
+				isRepositoryWide: false,
+				stage: 'quality',
+			},
+			{
+				script: 'type-check',
+				label: 'TypeScript',
+				isRepositoryWide: false,
+				stage: 'quality',
+			},
+			{
+				script: 'test:unit',
+				label: 'Unit tests',
+				isRepositoryWide: false,
+				stage: 'quality',
+			},
+			{
+				script: 'test:integration',
+				label: 'Integration tests',
+				isRepositoryWide: false,
+				stage: 'merge',
+			},
+			{
+				script: 'test:e2e',
+				label: 'End-to-end tests',
+				isRepositoryWide: false,
+				stage: 'merge',
+			},
+			{
+				script: 'proof:check',
+				label: 'Proofs',
+				isRepositoryWide: true,
+				stage: 'merge',
+			},
+		]
+
+		expect(declaredChecks(allKnown)).toEqual(expected)
+		expect(declaredChecks([])).toEqual([])
+		expect(declaredChecks(['format', 'build', 'test'])).toEqual([])
+
+		expect(repositoryChecks(allKnown)).toEqual([
+			{
+				script: 'proof:check',
+				label: 'Proofs',
+				isRepositoryWide: true,
+				stage: 'merge',
+			},
+		])
+		expect(
+			repositoryChecks([
+				'lint',
+				'format:check',
+				'type-check',
+				'test:unit',
+				'test:integration',
+				'test:e2e',
+			]),
+		).toEqual([])
+		expect(AUDIT_LABEL).toBe('Security audit')
+		expect(BUILD_SCRIPT).toBe('build')
+		expect(hasBuildScript([])).toBe(false)
+		expect(hasBuildScript(['build:prod', 'lint'])).toBe(false)
+	})
+
+	it('partitions all 7 scripts across quality and merge stages for single-package and workspace executors', () => {
+		const allScripts = [
+			'lint',
+			'format:check',
+			'type-check',
+			'test:unit',
+			'test:integration',
+			'test:e2e',
+			'proof:check',
+			'build',
+			'custom',
+		]
+
+		const singleRoot = {
+			name: '@nn/single',
+			directory: '.',
+			scripts: allScripts,
+		}
+		const singlePlan = planFor(singleRoot, [singleRoot], 'single')
+		expect(singlePlan.security).toEqual([
+			{ kind: 'audit', name: AUDIT_LABEL },
+		])
+		expect(singlePlan.quality).toEqual([
+			{
+				kind: 'script',
+				name: 'Lint',
+				package: '@nn/single',
+				script: 'lint',
+				executor: 'single',
+			},
+			{
+				kind: 'script',
+				name: 'Format',
+				package: '@nn/single',
+				script: 'format:check',
+				executor: 'single',
+			},
+			{
+				kind: 'script',
+				name: 'TypeScript',
+				package: '@nn/single',
+				script: 'type-check',
+				executor: 'single',
+			},
+			{
+				kind: 'script',
+				name: 'Unit tests',
+				package: '@nn/single',
+				script: 'test:unit',
+				executor: 'single',
+			},
+		])
+		expect(singlePlan.merge).toEqual([
+			{
+				kind: 'script',
+				name: 'Integration tests',
+				package: '@nn/single',
+				script: 'test:integration',
+				executor: 'single',
+			},
+			{
+				kind: 'script',
+				name: 'End-to-end tests',
+				package: '@nn/single',
+				script: 'test:e2e',
+				executor: 'single',
+			},
+			{
+				kind: 'script',
+				name: 'Proofs',
+				package: '@nn/single',
+				script: 'proof:check',
+				executor: 'single',
+			},
+		])
+		expect(singlePlan.build).toEqual({
+			executor: 'single',
+			packages: ['@nn/single'],
+		})
+
+		const workspaceRoot = {
+			name: '@nn/mono',
+			directory: '.',
+			scripts: allScripts,
+		}
+		const apiPkg = {
+			name: '@nn/api',
+			directory: 'apps/api',
+			scripts: [
+				'lint',
+				'format:check',
+				'type-check',
+				'test:unit',
+				'test:integration',
+				'test:e2e',
+				'build',
+			],
+		}
+		const corePkg = {
+			name: '@nn/core',
+			directory: 'packages/core',
+			scripts: ['lint', 'proof:check'],
+		}
+
+		for (const executor of ['pnpm', 'turbo'] as const) {
+			const wsPlan = planFor(workspaceRoot, [apiPkg, corePkg], executor)
+			expect(wsPlan.security).toEqual([
+				{ kind: 'audit', name: AUDIT_LABEL },
+			])
+			expect(wsPlan.quality).toEqual([
+				{
+					kind: 'script',
+					name: 'Lint (@nn/api)',
+					package: '@nn/api',
+					script: 'lint',
+					executor,
+				},
+				{
+					kind: 'script',
+					name: 'Format (@nn/api)',
+					package: '@nn/api',
+					script: 'format:check',
+					executor,
+				},
+				{
+					kind: 'script',
+					name: 'TypeScript (@nn/api)',
+					package: '@nn/api',
+					script: 'type-check',
+					executor,
+				},
+				{
+					kind: 'script',
+					name: 'Unit tests (@nn/api)',
+					package: '@nn/api',
+					script: 'test:unit',
+					executor,
+				},
+				{
+					kind: 'script',
+					name: 'Lint (@nn/core)',
+					package: '@nn/core',
+					script: 'lint',
+					executor,
+				},
+			])
+			expect(wsPlan.merge).toEqual([
+				{
+					kind: 'script',
+					name: 'Integration tests (@nn/api)',
+					package: '@nn/api',
+					script: 'test:integration',
+					executor,
+				},
+				{
+					kind: 'script',
+					name: 'End-to-end tests (@nn/api)',
+					package: '@nn/api',
+					script: 'test:e2e',
+					executor,
+				},
+				{
+					kind: 'script',
+					name: 'Proofs (@nn/core)',
+					package: '@nn/core',
+					script: 'proof:check',
+					executor,
+				},
+				{
+					kind: 'script',
+					name: 'Proofs',
+					package: '@nn/mono',
+					script: 'proof:check',
+					executor: 'single',
+				},
+			])
+			expect(wsPlan.build).toEqual({
+				executor,
+				packages: ['@nn/api'],
+			})
+		}
+	})
+
+	it('leaves quality or merge empty when no scripts in that stage are declared', () => {
+		const qualityOnly = {
+			name: '@nn/quality-only',
+			directory: '.',
+			scripts: ['lint', 'test:unit'],
+		}
+		const qualityPlan = planFor(qualityOnly, [qualityOnly], 'single')
+		expect(qualityPlan.security).toEqual([
+			{ kind: 'audit', name: AUDIT_LABEL },
+		])
+		expect(qualityPlan.quality).toHaveLength(2)
+		expect(qualityPlan.merge).toEqual([])
+		expect(qualityPlan.build).toBeUndefined()
+
+		const mergeOnly = {
+			name: '@nn/merge-only',
+			directory: '.',
+			scripts: ['test:integration', 'test:e2e'],
+		}
+		const mergePlan = planFor(mergeOnly, [mergeOnly], 'single')
+		expect(mergePlan.security).toEqual([
+			{ kind: 'audit', name: AUDIT_LABEL },
+		])
+		expect(mergePlan.quality).toEqual([])
+		expect(mergePlan.merge).toHaveLength(2)
+		expect(mergePlan.build).toBeUndefined()
+
+		const emptyScripts = {
+			name: '@nn/empty',
+			directory: '.',
+			scripts: [],
+		}
+		const emptyPlan = planFor(emptyScripts, [emptyScripts], 'single')
+		expect(emptyPlan.security).toEqual([
+			{ kind: 'audit', name: AUDIT_LABEL },
+		])
+		expect(emptyPlan.quality).toEqual([])
+		expect(emptyPlan.merge).toEqual([])
+		expect(emptyPlan.build).toBeUndefined()
+	})
+
 	it('plans single-package checks without duplicating root checks and always appends Security audit', () => {
 		const root = {
 			name: '@nextnode-solutions/app',
@@ -206,7 +522,8 @@ describe('checks catalogue, planFor, and decoders', () => {
 		}
 		const plan = planFor(root, [root], 'single')
 
-		expect(plan.checks).toEqual([
+		expect(plan.security).toEqual([{ kind: 'audit', name: AUDIT_LABEL }])
+		expect(plan.quality).toEqual([
 			{
 				kind: 'script',
 				name: 'Lint',
@@ -214,6 +531,8 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'lint',
 				executor: 'single',
 			},
+		])
+		expect(plan.merge).toEqual([
 			{
 				kind: 'script',
 				name: 'Proofs',
@@ -221,7 +540,6 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'proof:check',
 				executor: 'single',
 			},
-			{ kind: 'audit', name: AUDIT_LABEL },
 		])
 		expect(plan.build).toEqual({
 			executor: 'single',
@@ -242,7 +560,10 @@ describe('checks catalogue, planFor, and decoders', () => {
 		}
 
 		const fullPlan = planFor(root, [pkg], 'pnpm')
-		expect(fullPlan.checks).toEqual([
+		expect(fullPlan.security).toEqual([
+			{ kind: 'audit', name: AUDIT_LABEL },
+		])
+		expect(fullPlan.quality).toEqual([
 			{
 				kind: 'script',
 				name: 'TypeScript (@nextnode-solutions/web)',
@@ -250,6 +571,8 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'type-check',
 				executor: 'pnpm',
 			},
+		])
+		expect(fullPlan.merge).toEqual([
 			{
 				kind: 'script',
 				name: 'Proofs (@nextnode-solutions/web)',
@@ -264,7 +587,6 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'proof:check',
 				executor: 'single',
 			},
-			{ kind: 'audit', name: AUDIT_LABEL },
 		])
 		expect(fullPlan.build).toEqual({
 			executor: 'pnpm',
@@ -272,7 +594,11 @@ describe('checks catalogue, planFor, and decoders', () => {
 		})
 
 		const markdownOnlyPlan = planFor(root, [], 'pnpm')
-		expect(markdownOnlyPlan.checks).toEqual([
+		expect(markdownOnlyPlan.security).toEqual([
+			{ kind: 'audit', name: AUDIT_LABEL },
+		])
+		expect(markdownOnlyPlan.quality).toEqual([])
+		expect(markdownOnlyPlan.merge).toEqual([
 			{
 				kind: 'script',
 				name: 'Proofs',
@@ -280,7 +606,6 @@ describe('checks catalogue, planFor, and decoders', () => {
 				script: 'proof:check',
 				executor: 'single',
 			},
-			{ kind: 'audit', name: AUDIT_LABEL },
 		])
 		expect(markdownOnlyPlan.build).toBeUndefined()
 	})
@@ -464,7 +789,14 @@ describe('commands, selection, outputs, and summary', () => {
 	})
 
 	it('encodes outputs and renders repository-wide checks in the summary', () => {
-		expect(NOTHING_TO_CHECK).toEqual({ node: '', checks: '[]', build: '' })
+		expect(NOTHING_TO_CHECK).toEqual({
+			node: '',
+			security: '[]',
+			quality: '[]',
+			merge: '[]',
+			mergeNames: '[]',
+			build: '',
+		})
 		const root = {
 			name: 'mono',
 			directory: '.',
@@ -490,7 +822,10 @@ describe('commands, selection, outputs, and summary', () => {
 			executor: 'pnpm',
 			packages: ['@nn/web'],
 		})
-		expect(JSON.parse(outputsWithBuild.checks)).toHaveLength(4)
+		expect(JSON.parse(outputsWithBuild.security)).toHaveLength(1)
+		expect(JSON.parse(outputsWithBuild.quality)).toHaveLength(2)
+		expect(JSON.parse(outputsWithBuild.merge)).toHaveLength(1)
+		expect(JSON.parse(outputsWithBuild.mergeNames)).toEqual(['Proofs'])
 
 		const planWithoutBuild = planFor(root, [noBuildPkg], 'pnpm')
 		expect(
@@ -505,6 +840,8 @@ describe('commands, selection, outputs, and summary', () => {
 			executor: 'pnpm',
 			root,
 			packages: [pkg, noBuildPkg],
+			merge: ['Proofs'],
+			isPullRequest: true,
 			programRevision: 'deadbeef',
 		})
 		expect(summary).toContain('| `@nn/web` | `apps/web` | lint, build |')
@@ -529,11 +866,179 @@ describe('commands, selection, outputs, and summary', () => {
 					scripts: ['lint', 'proof:check'],
 				},
 			],
+			merge: ['Proofs'],
+			isPullRequest: true,
 			programRevision: 'deadbeef',
 		})
 		expect(singleSummary).toContain(
 			'Once for the whole repository: Security audit.',
 		)
+	})
+
+	it('keeps 256 max-length npm package mergeNames well below the 131,072-byte Linux env var limit even when full merge exceeds it', () => {
+		const LINUX_ENV_VAR_LIMIT = 131_072
+		const MAX_NPM_NAME_LENGTH = 214
+		const MAX_MATRIX_JOBS = 256
+
+		const root = {
+			name: '@nextnode-solutions/mono',
+			directory: '.',
+			scripts: [],
+		}
+		const packages = Array.from({ length: MAX_MATRIX_JOBS }, (_, index) => {
+			const prefix = `@nextnode-solutions/${String(index).padStart(3, '0')}-`
+			const name = `${prefix}${'a'.repeat(MAX_NPM_NAME_LENGTH - prefix.length)}`
+			expect(name).toHaveLength(MAX_NPM_NAME_LENGTH)
+			return {
+				name,
+				directory: `packages/pkg-${String(index).padStart(3, '0')}`,
+				scripts: ['test:integration'],
+			}
+		})
+
+		const plan = planFor(root, packages, 'pnpm')
+		expect(plan.merge).toHaveLength(MAX_MATRIX_JOBS)
+
+		const outputs = outputsFor(
+			{ pnpmVersion: '10.11.0', nodeMajor: 24 },
+			plan,
+		)
+		const fullMergeBytes = Buffer.byteLength(outputs.merge, 'utf8')
+		const mergeNamesBytes = Buffer.byteLength(outputs.mergeNames, 'utf8')
+
+		expect(fullMergeBytes).toBeGreaterThan(LINUX_ENV_VAR_LIMIT)
+		expect(mergeNamesBytes).toBeLessThan(LINUX_ENV_VAR_LIMIT)
+		expect(outputs.mergeNames).not.toContain('\n')
+
+		const expectedNames = packages.map(
+			pkg => `Integration tests (${pkg.name})`,
+		)
+		expect(JSON.parse(outputs.mergeNames)).toEqual(expectedNames)
+		expect(
+			decodeMergeNames(JSON.parse(outputs.mergeNames), 'MERGE_NAMES'),
+		).toEqual(expectedNames)
+	})
+
+	it('emits empty arrays for merge and mergeNames when a plan has no merge checks', () => {
+		const root = {
+			name: '@nn/app',
+			directory: '.',
+			scripts: ['lint', 'test:unit'],
+		}
+		const plan = planFor(root, [root], 'single')
+		const outputs = outputsFor(
+			{ pnpmVersion: '10.11.0', nodeMajor: 22 },
+			plan,
+		)
+
+		expect(outputs.node).toBe('22')
+		expect(outputs.build).toBe('')
+		expect(JSON.parse(outputs.security)).toEqual(plan.security)
+		expect(JSON.parse(outputs.quality)).toEqual(plan.quality)
+		expect(outputs.merge).toBe('[]')
+		expect(outputs.mergeNames).toBe('[]')
+	})
+
+	it('renders merge-stage messaging distinctly for pull requests, non-pull-request runs, and runs without merge checks', () => {
+		const root = {
+			name: 'mono',
+			directory: '.',
+			scripts: ['proof:check'],
+		}
+		const pkg = {
+			name: '@nn/web',
+			directory: 'apps/web',
+			scripts: ['lint', 'test:integration'],
+		}
+		const mergeChecks = ['Integration tests (@nn/web)', 'Proofs']
+
+		const prWithMerge = renderSummary({
+			selection: selectAgainstBase('origin/main', false),
+			executor: 'pnpm',
+			root,
+			packages: [pkg],
+			merge: mergeChecks,
+			isPullRequest: true,
+			programRevision: 'deadbeef',
+		})
+		expect(prWithMerge.endsWith('\n')).toBe(true)
+		for (const name of mergeChecks) {
+			expect(prWithMerge).toContain(name)
+		}
+		expect(prWithMerge).not.toContain('Integration tests (@nn/web)Proofs')
+		expect(prWithMerge).toMatch(/ready for review/i)
+		expect(prWithMerge).toMatch(/draft/i)
+
+		const nonPrWithMerge = renderSummary({
+			selection: WITHOUT_BASE,
+			executor: 'pnpm',
+			root,
+			packages: [pkg],
+			merge: mergeChecks,
+			isPullRequest: false,
+			programRevision: 'deadbeef',
+		})
+		expect(nonPrWithMerge.endsWith('\n')).toBe(true)
+		for (const name of mergeChecks) {
+			expect(nonPrWithMerge).toContain(name)
+		}
+		expect(nonPrWithMerge).not.toContain(
+			'Integration tests (@nn/web)Proofs',
+		)
+		expect(nonPrWithMerge).not.toBe(prWithMerge)
+		expect(nonPrWithMerge).not.toMatch(
+			/wait\w*\s+(?:for|on|until)[^.\n]*ready for review/i,
+		)
+		expect(nonPrWithMerge).not.toMatch(/deferred/i)
+		expect(nonPrWithMerge).toMatch(
+			/immediately|outside pull requests|not a pull request|run directly/i,
+		)
+
+		const prWithoutMerge = renderSummary({
+			selection: SINGLE_PACKAGE,
+			executor: 'single',
+			root: {
+				name: 'quality-only',
+				directory: '.',
+				scripts: ['lint'],
+			},
+			packages: [
+				{
+					name: 'quality-only',
+					directory: '.',
+					scripts: ['lint'],
+				},
+			],
+			merge: [],
+			isPullRequest: true,
+			programRevision: 'deadbeef',
+		})
+		expect(prWithoutMerge.endsWith('\n')).toBe(true)
+		expect(prWithoutMerge).toMatch(/no merge|merge[^.\n]*none/i)
+		expect(prWithoutMerge).not.toMatch(/draft/i)
+
+		const nonPrWithoutMerge = renderSummary({
+			selection: WITHOUT_BASE,
+			executor: 'single',
+			root: {
+				name: 'quality-only',
+				directory: '.',
+				scripts: ['lint'],
+			},
+			packages: [
+				{
+					name: 'quality-only',
+					directory: '.',
+					scripts: ['lint'],
+				},
+			],
+			merge: [],
+			isPullRequest: false,
+			programRevision: 'deadbeef',
+		})
+		expect(nonPrWithoutMerge.endsWith('\n')).toBe(true)
+		expect(nonPrWithoutMerge).toMatch(/no merge|merge[^.\n]*none/i)
+		expect(nonPrWithoutMerge).not.toMatch(/draft/i)
 	})
 
 	it('extracts error messages from Error instances and stringifies other thrown values', () => {

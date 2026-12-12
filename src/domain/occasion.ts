@@ -13,6 +13,7 @@ export type PullRequestEvent = {
 	readonly repositoryId: string
 	readonly visibility: Visibility
 	readonly defaultBranch: string
+	readonly number: number
 	readonly baseRef: string
 	readonly headRef: string
 	readonly headSha: string

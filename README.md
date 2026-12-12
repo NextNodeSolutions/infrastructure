@@ -11,27 +11,34 @@ stateDiagram-v2
     [*] --> Discover
     Discover --> Done: no package.json
     Discover --> Refused: manifest incomplete
-    Discover --> Checks: a package.json
-    state Checks {
+    Discover --> Fast: a package.json
+    state Fast {
         direction LR
-        Check: one job per package and script, root checks, and the audit
+        Security: Security audit
+        Quality: lint, format, type-check, unit tests
+        Ready: Ready for review (when merge checks exist)
     }
-    Checks --> Build: every check passed and a package declares build
-    Checks --> Done: every check passed, no build
-    Checks --> Failed: a check failed
-    Build --> Done: built
+    Fast --> Build: security and code quality passed, build declared
+    Ready --> Merge: pull request is ready for review
+    Ready --> Blocked: pull request is a draft
+    Merge --> Done: every check and build passed
+    Merge --> Failed: a merge check failed
+    Build --> Done: built and no failed checks
     Build --> Failed: build failed
+    Fast --> Failed: security or code quality failed
+    Blocked --> Ready: mark ready, then re-run failed jobs
     Refused --> [*]
     Failed --> [*]
     Done --> [*]
 ```
 
-1. **Discover** checks out the project with full history, validates the root `package.json`, selects the packages a change reaches, and emits one matrix entry per selected package and declared script, one per repository-wide check declared by a workspace root, and one for the security audit. Its summary states what was selected, why, and which revision of the program decided.
-2. **Check** runs every matrix entry in parallel, each as its own pull request status. One failure does not stop the others.
-3. **Build** runs after every check passes, for the selected packages that declare a `build` script, in dependency order.
-4. The ruleset reads the run's conclusion: a failed check or build blocks merge, and a repository without a root `package.json` merges freely.
+1. **Discover** checks out the project with full history, validates the root `package.json`, selects the packages a change reaches, and emits three check matrices — `security` (the security audit), `quality` (fast code-quality scripts), and `merge` (slow merge-gate scripts, including workspace-root repository-wide checks) — plus `build`. Its summary states what was selected, why, which checks wait for ready for review, and which revision of the program decided.
+2. **Security** and **Code quality** run on every push, including draft pull requests, in parallel as separate pull request statuses. One failure does not stop sibling checks.
+3. **Build** runs after `Security` and `Code quality` pass, for the selected packages that declare a `build` script, in dependency order.
+4. **Ready for review** and **Merge checks** (`test:integration`, `test:e2e`, `proof:check`): whenever the run selects at least one merge check, `Ready for review` checks the pull request's live draft state through the GitHub API before the merge matrix starts. On a draft pull request, it fails and skips the merge checks so the draft run cannot satisfy the ruleset once the pull request is marked ready (GitHub ruleset-required workflows run only on `opened`, `synchronize`, and `reopened`, never on `ready_for_review`). Once the pull request is marked ready for review, re-running the failed jobs of that run — or pushing a new commit — passes `Ready for review` and runs the merge checks without re-running already-green fast checks. On every push to a ready pull request, merge checks run and block merge on failure.
+5. The ruleset reads the run's conclusion: a failed check, build, or draft gate blocks merge, and a repository without a root `package.json` merges freely.
 
-A newer push to a pull request cancels the run in progress. A run invoked via `workflow_call` keeps its caller's lifecycle and is not cancelled. Details on job structure, graph selection, and failure outcomes are in [docs/architecture.md](docs/architecture.md).
+A newer push to a pull request cancels the run in progress. A run invoked via `workflow_call` keeps its caller's lifecycle and is not cancelled; callers must grant `contents: read` and `pull-requests: read` (GitHub validates reusable workflow job permissions before any job starts). Details on job structure, graph selection, and failure outcomes are in [docs/architecture.md](docs/architecture.md).
 
 ## What a deployment does
 
@@ -82,16 +89,16 @@ Everything `Checks` needs lives in the root `package.json`. A missing or invalid
 
 Known scripts and the pull request status each produces (catalogue in [src/domain/checks.ts](src/domain/checks.ts)):
 
-| Script             | Status                          |
-| ------------------ | ------------------------------- |
-| `lint`             | Lint                            |
-| `format:check`     | Format                          |
-| `type-check`       | TypeScript                      |
-| `test:unit`        | Unit tests                      |
-| `test:integration` | Integration tests               |
-| `test:e2e`         | End-to-end tests                |
-| `proof:check`      | Proofs                          |
-| `build`            | Build, after every check passes |
+| Script             | Status            | When it runs                                            |
+| ------------------ | ----------------- | ------------------------------------------------------- |
+| `lint`             | Lint              | Every push, including draft                             |
+| `format:check`     | Format            | Every push, including draft                             |
+| `type-check`       | TypeScript        | Every push, including draft                             |
+| `test:unit`        | Unit tests        | Every push, including draft                             |
+| `test:integration` | Integration tests | Ready for review (blocks merge)                         |
+| `test:e2e`         | End-to-end tests  | Ready for review (blocks merge)                         |
+| `proof:check`      | Proofs            | Ready for review (blocks merge)                         |
+| `build`            | Build             | Every push, after security and code quality checks pass |
 
 Both single-package repositories and pnpm workspaces are supported. In a workspace, each package declares its own checks and its status carries the package name, such as `Lint (@scope/name)`. Workspace root scripts are not run as checks except for repository-wide checks marked in the catalogue (`proof:check`), which run once from the root on every pull request in addition to any package-level declarations.
 

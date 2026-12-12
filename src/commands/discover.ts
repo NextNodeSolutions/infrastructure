@@ -33,10 +33,11 @@ export async function discover(): Promise<void> {
 		return
 	}
 	const { manifest, toolchain, executor } = readCheckout(project)
+	const isPullRequest = optionalVariable('GITHUB_EVENT_NAME') === PULL_REQUEST
 	const selection =
 		executor === 'single'
 			? SINGLE_PACKAGE
-			: await workspaceSelection(project)
+			: await workspaceSelection(project, isPullRequest)
 	const root = {
 		name: manifest.name ?? '',
 		directory: ROOT_DIRECTORY,
@@ -54,14 +55,18 @@ export async function discover(): Promise<void> {
 			executor,
 			root,
 			packages,
+			merge: plan.merge.map(check => check.name),
+			isPullRequest,
 			programRevision: await revisionAt(programRoot()),
 		}),
 	)
 }
 
-async function workspaceSelection(project: string): Promise<Selection> {
-	if (optionalVariable('GITHUB_EVENT_NAME') !== PULL_REQUEST)
-		return WITHOUT_BASE
+async function workspaceSelection(
+	project: string,
+	isPullRequest: boolean,
+): Promise<Selection> {
+	if (!isPullRequest) return WITHOUT_BASE
 	const base = await mergeBase(requiredVariable('GITHUB_BASE_REF'), project)
 	return selectAgainstBase(
 		base,

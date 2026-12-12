@@ -16,6 +16,9 @@ export type Discovery = {
 	readonly executor: Executor
 	readonly root: Package
 	readonly packages: readonly Package[]
+	// The names of the merge-stage checks selected for this run.
+	readonly merge: readonly string[]
+	readonly isPullRequest: boolean
 	readonly programRevision: string
 }
 
@@ -35,6 +38,8 @@ export function renderSummary(discovery: Discovery): string {
 		'',
 		`Once for the whole repository: ${repositoryWide(discovery).join(', ')}.`,
 		'',
+		mergeGate(discovery.merge, discovery.isPullRequest),
+		'',
 		`Checks program at \`${discovery.programRevision}\`.`,
 		'',
 	].join('\n')
@@ -46,6 +51,14 @@ function repositoryWide(discovery: Discovery): readonly string[] {
 			? []
 			: repositoryChecks(discovery.root.scripts)
 	return [...declared.map(check => check.label), AUDIT_LABEL]
+}
+
+function mergeGate(names: readonly string[], isPullRequest: boolean): string {
+	if (!names.length) return 'No merge-stage checks.'
+	const prefix = isPullRequest
+		? 'Gated on Ready for review (deferred while draft)'
+		: 'Merge-stage checks (run immediately outside pull requests)'
+	return `${prefix}: ${names.join(', ')}.`
 }
 
 function checkNames(scripts: readonly string[]): string {
