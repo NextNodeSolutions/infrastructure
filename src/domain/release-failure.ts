@@ -127,6 +127,21 @@ function restoreUnverifiedSpec(
 	}
 }
 
+function restoredHealthUnavailableSpec(
+	outcome: Extract<RollbackOutcome, { kind: 'restored-health-unavailable' }>,
+): FailureSpec {
+	return {
+		summary: `restored deployment ${outcome.restored.id}, but its health check could not run: ${outcome.reason}`,
+		extraFacts: [
+			['Previous deployment', formatRevision(outcome.previous)],
+			['Restored deployment', formatRevision(outcome.restored)],
+			['Rollback', 'Restored in Cloudflare, health unverified'],
+			['Restored health', outcome.reason],
+		],
+		next: 'Verify the restored Worker on its declared health path and inspect any applied D1 migrations before merging a fix.',
+	}
+}
+
 function restoredUnhealthySpec(
 	outcome: Extract<RollbackOutcome, { kind: 'restored-unhealthy' }>,
 ): FailureSpec {
@@ -156,7 +171,7 @@ function restoredSpec(
 			['Restored deployment', formatRevision(outcome.restored)],
 			[
 				'Restored health',
-				`\`${outcome.attempted.healthUrl}\` answered HTTP ${outcome.restoredStatus}`,
+				`\`${outcome.restoredHealthUrl}\` answered HTTP ${outcome.restoredStatus}`,
 			],
 		],
 		next: 'Traffic was restored to the previous version and verified healthy. Applied migrations stay in place, the serving version remains retained, and the last deployment that succeeded stays the baseline. Fix the cause and merge the fix.',
@@ -173,6 +188,8 @@ function specOf(outcome: RollbackOutcome): FailureSpec {
 			return restoreFailedSpec(outcome)
 		case 'restore-unverified':
 			return restoreUnverifiedSpec(outcome)
+		case 'restored-health-unavailable':
+			return restoredHealthUnavailableSpec(outcome)
 		case 'restored-unhealthy':
 			return restoredUnhealthySpec(outcome)
 		case 'restored':

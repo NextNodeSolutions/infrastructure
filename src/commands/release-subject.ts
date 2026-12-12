@@ -1,12 +1,79 @@
-import { readFileAt } from '../adapters/github-api.ts'
+import { workerVersionMessage } from '../adapters/cloudflare-api.ts'
+import { branchTip, readFileAt } from '../adapters/github-api.ts'
 import { subjectFrom } from '../adapters/subject-reader.ts'
 import { refuseSharedNames } from '../domain/deployable.ts'
 import { linked, linksOf } from '../domain/links.ts'
 
+import type { Account } from '../adapters/cloudflare-api.ts'
 import type { GitHub } from '../adapters/github-api.ts'
-import type { DeployEntry } from '../domain/deployable.ts'
+import type { Deployable, DeployEntry } from '../domain/deployable.ts'
 import type { PullRequestEvent } from '../domain/occasion.ts'
+import type { ServingRevision } from '../domain/release-policy.ts'
 import type { Subject } from '../domain/subject.ts'
+
+const SHORT_COMMIT = /^[0-9a-f]{7}$/u
+const FULL_COMMIT = /^[0-9a-f]{40}$/u
+
+async function committedWorkerHealthPath(
+	api: GitHub,
+	repository: string,
+	expected: Deployable,
+	message: string | undefined,
+): Promise<string> {
+	if (
+		!message ||
+		(!SHORT_COMMIT.test(message) && !FULL_COMMIT.test(message))
+	) {
+		throw new Error('the Worker version has no NextNode commit message')
+	}
+	const { commit } = await branchTip(api, message)
+	if (!FULL_COMMIT.test(commit) || !commit.startsWith(message)) {
+		throw new Error(
+			`the Worker version commit ${message} could not be resolved`,
+		)
+	}
+	const { deployable, declaration } = await subjectFrom(
+		repository,
+		expected.directory,
+		file => readFileAt(api, file, commit),
+	)
+	if (declaration.kind !== 'worker' || deployable.name !== expected.name) {
+		throw new Error(
+			`commit ${commit} does not declare Worker ${expected.name} in ${expected.directory}`,
+		)
+	}
+	return declaration.healthPath
+}
+
+export async function restoredWorkerHealthPath(
+	{ api, event }: { readonly api: GitHub; readonly event: PullRequestEvent },
+	account: Account,
+	expected: Deployable,
+	revision: ServingRevision,
+): Promise<string> {
+	const paths = await Promise.all(
+		revision.distribution.map(async ({ version }): Promise<string> => {
+			const message = await workerVersionMessage(
+				account,
+				expected.name,
+				version,
+			)
+			return committedWorkerHealthPath(
+				api,
+				event.repository,
+				expected,
+				message,
+			)
+		}),
+	)
+	const [path] = paths
+	if (!path || paths.some(other => other !== path)) {
+		throw new Error(
+			'the restored Worker versions do not declare a common health path',
+		)
+	}
+	return path
+}
 
 // What the commit deploys from the requested directory, read through the API. The matrix
 // entry is a request: the release goes on only when the commit derives the same

@@ -34,6 +34,7 @@ const DEPLOYABLE = 'DEPLOYABLE'
 const ARTIFACT_DIRECTORY = 'ARTIFACT'
 
 export type ReleaseContext = {
+	readonly api: GitHub
 	readonly event: PullRequestEvent
 	readonly root: string
 	readonly artifact: string
