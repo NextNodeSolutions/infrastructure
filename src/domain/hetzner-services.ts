@@ -1,11 +1,10 @@
-import { inside } from './nextnode-worker.ts'
+import { environmentNames, inside } from './nextnode-worker.ts'
 
 import type { HetznerService } from './declaration.ts'
 import type { Fields } from './decode.ts'
 import type { Decoding } from './nextnode-worker.ts'
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/
-export const ENVIRONMENT_NAME = /^[A-Z][A-Z0-9_]*$/
 const MAX_HOSTNAME_LENGTH = 253
 const MAX_PORT = 65535
 const HEALTH_PATH = /^\/(?!\/)[^\s\\#]*$/
@@ -63,19 +62,6 @@ export function unique(
 ): void {
 	if (new Set(names).size !== names.length)
 		throw refuse(`${label} must contain unique values`)
-}
-
-function environmentNames(
-	fields: Fields,
-	key: string,
-	decoding: Decoding,
-): readonly string[] {
-	const names = decoding.decode.strings(fields, key)
-	if (names.some(name => !ENVIRONMENT_NAME.test(name)))
-		throw decoding.refuse(
-			`${key} must list uppercase environment variable names`,
-		)
-	return names
 }
 
 export type ServiceDefaults = {
@@ -146,6 +132,27 @@ function portOf(
 	return port
 }
 
+function serviceSecrets(
+	fields: Fields,
+	key: string,
+	decoding: Decoding,
+): Pick<HetznerService, 'secrets' | 'generatedSecrets'> {
+	return {
+		secrets: environmentNames(
+			fields,
+			'secrets',
+			`${key}.secrets`,
+			decoding,
+		),
+		generatedSecrets: environmentNames(
+			fields,
+			'generated_secrets',
+			`${key}.generated_secrets`,
+			decoding,
+		),
+	}
+}
+
 function serviceOf(
 	name: string,
 	fields: Fields,
@@ -175,12 +182,7 @@ function serviceOf(
 		`${key}.health`,
 		decoding,
 	)
-	const secrets = environmentNames(fields, 'secrets', decoding)
-	const generatedSecrets = environmentNames(
-		fields,
-		'generated_secrets',
-		decoding,
-	)
+	const secrets = serviceSecrets(fields, key, decoding)
 	return {
 		name,
 		context,
@@ -189,8 +191,7 @@ function serviceOf(
 		healthPath,
 		route: routeOf(fields, defaults.hostname, decoding),
 		dependsOn: decode.strings(fields, 'depends_on'),
-		secrets,
-		generatedSecrets,
+		...secrets,
 		...serviceNeeds(fields, key, defaults, decoding),
 	}
 }

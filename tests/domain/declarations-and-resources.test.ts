@@ -148,6 +148,7 @@ describe('decodeNextnodeToml', () => {
 			},
 			cache: { enabled: true },
 			variables: { PUBLIC_ENV: 'prod' },
+			secrets: [],
 			databases: [
 				{ binding: 'DB', migrationsDirectory: 'drizzle/migrations' },
 			],
@@ -487,6 +488,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					directory: 'packages/apps/web',
 					package: '@nn/web',
 					executor: 'pnpm',
+					siblings: [],
 				},
 				'DEPLOY',
 			),
@@ -496,6 +498,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 			directory: 'packages/apps/web',
 			package: '@nn/web',
 			executor: 'pnpm',
+			siblings: [],
 		})
 
 		expect(
@@ -506,6 +509,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					directory: '.',
 					package: '',
 					executor: 'single',
+					siblings: [],
 				},
 				'DEPLOY',
 			),
@@ -515,6 +519,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 			directory: '.',
 			package: '',
 			executor: 'single',
+			siblings: [],
 		})
 
 		for (const badDirectory of [
@@ -612,6 +617,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					assets: undefined,
 					cache: undefined,
 					variables: {},
+					secrets: [],
 					databases: [],
 					buckets: [{ binding: 'CI_STATE' }],
 					domain: undefined,
@@ -636,6 +642,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 				assets: undefined,
 				cache: undefined,
 				variables: {},
+				secrets: [],
 				databases: [],
 				buckets: [{ binding: 'B'.repeat(12) }],
 				domain: undefined,
@@ -661,6 +668,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					assets: undefined,
 					cache: undefined,
 					variables: {},
+					secrets: [],
 					databases: [],
 					buckets: [{ binding: 'B'.repeat(13) }],
 					domain: undefined,
@@ -686,6 +694,7 @@ describe('deployables, subjects, resources, ownership, and hostnames', () => {
 					assets: undefined,
 					cache: undefined,
 					variables: {},
+					secrets: [],
 					databases: [],
 					buckets: [{ binding: 'PG_BACKUPS' }],
 					domain: undefined,
@@ -845,6 +854,7 @@ describe('artifact paths and wrangler config generation', () => {
 			assets: { directory: 'dist', options: { binding: 'ASSETS' } },
 			cache: { enabled: true },
 			variables: { MODE: 'prod' },
+			secrets: [],
 			databases: [
 				{ binding: 'DB', migrationsDirectory: 'migrations' },
 				{ binding: 'CACHE_DB', migrationsDirectory: undefined },

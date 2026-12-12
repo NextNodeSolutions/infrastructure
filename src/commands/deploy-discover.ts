@@ -4,10 +4,12 @@ import { revisionAt } from '../adapters/git.ts'
 import { takeGitHub } from '../adapters/github-api.ts'
 import { writeOutputs, writeSummary } from '../adapters/github.ts'
 import { programRoot } from '../adapters/relocation.ts'
+import { publishesToNpm } from '../domain/deploy-commands.ts'
 import { deployOutputs, NOTHING_TO_DEPLOY } from '../domain/deploy-outputs.ts'
 import {
 	NOT_STANDING,
 	NOTHING_DECLARED,
+	renderLinks,
 	renderRelease,
 } from '../domain/deploy-summary.ts'
 import { occasionOf } from '../domain/occasion.ts'
@@ -20,18 +22,21 @@ import type { Deployable } from '../domain/deployable.ts'
 
 type DeployRoute = 'ruleset' | 'ruleset with npm caller' | 'npm caller'
 
-// Why a run leaves a kind of deployable to the other run.
+// Why a run leaves a kind of deployable to the other run, or nothing when it deploys it.
 const ROUTED_ELSEWHERE: Record<
 	DeployRoute,
-	Partial<Record<Deployable['kind'], string>>
+	Record<Deployable['kind'], string | undefined>
 > = {
-	ruleset: {},
+	ruleset: { worker: undefined, hetzner: undefined, package: undefined },
 	'ruleset with npm caller': {
+		worker: undefined,
+		hetzner: undefined,
 		package: 'publishes through the package repository workflow',
 	},
 	'npm caller': {
 		worker: 'Workers deploy through the organization ruleset',
 		hetzner: 'Hetzner services deploy through the organization ruleset',
+		package: undefined,
 	},
 }
 
@@ -79,7 +84,7 @@ export async function deployDiscover(): Promise<void> {
 	const rows = routeRows(surveyed.rows, npmWorkflow ? 'npm caller' : ruleset)
 	if (npmWorkflow) {
 		const packages = rows
-			.filter(row => row.deployable.kind === 'package')
+			.filter(row => publishesToNpm(row.deployable.kind))
 			.map(row => row.deployable.package)
 		writeOutputs({ packages: JSON.stringify(packages) })
 	}
@@ -90,6 +95,9 @@ export async function deployDiscover(): Promise<void> {
 			deployables: rows
 				.filter(row => row.verdict.deploys)
 				.map(row => row.deployable),
+			declared: rows
+				.filter(({ deployable }) => deployable.kind !== 'package')
+				.map(({ deployable }) => deployable.directory),
 		}),
 	)
 	writeSummary(
@@ -97,6 +105,6 @@ export async function deployDiscover(): Promise<void> {
 			commit: event.headSha,
 			rows,
 			programRevision: await revisionAt(programRoot()),
-		}),
+		}) + renderLinks(surveyed.links),
 	)
 }

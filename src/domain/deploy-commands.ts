@@ -26,21 +26,38 @@ export function programInstall(profile: InstallProfile): Command {
 	return INSTALL_PROFILES[profile]
 }
 
-// Build and release install the provider dependencies only for the kinds that use them.
-const PROFILE_OF_KIND: Record<
+// What a run gives each kind of deployable: the provider dependencies its build and its
+// release install, whether its release opens the vault, and whether it publishes to npm.
+const NEEDS_OF_KIND: Record<
 	Declaration['kind'],
-	Record<'build' | 'release', InstallProfile>
+	Record<'build' | 'release', InstallProfile> & {
+		readonly vault: boolean
+		readonly npm: boolean
+	}
 > = {
-	worker: { build: 'deploying', release: 'deploying' },
-	package: { build: 'plain', release: 'plain' },
-	hetzner: { build: 'plain', release: 'deploying' },
+	worker: {
+		build: 'deploying',
+		release: 'deploying',
+		vault: true,
+		npm: false,
+	},
+	package: { build: 'plain', release: 'plain', vault: false, npm: true },
+	hetzner: { build: 'plain', release: 'deploying', vault: true, npm: false },
+}
+
+export function needsVault(kind: Declaration['kind']): boolean {
+	return NEEDS_OF_KIND[kind].vault
+}
+
+export function publishesToNpm(kind: Declaration['kind']): boolean {
+	return NEEDS_OF_KIND[kind].npm
 }
 
 export function installProfileOf(
 	kind: Declaration['kind'],
 	job: 'build' | 'release',
 ): InstallProfile {
-	return PROFILE_OF_KIND[kind][job]
+	return NEEDS_OF_KIND[kind][job]
 }
 
 // The build of one deployable, through the same executor table the checks build with.
@@ -122,10 +139,18 @@ export function upload(
 	wrangler: string,
 	config: string,
 	message: string,
+	secretsFile?: string,
 ): Command {
 	return {
 		program: wrangler,
-		args: ['deploy', '--config', config, '--message', message],
+		args: [
+			'deploy',
+			'--config',
+			config,
+			'--message',
+			message,
+			...(secretsFile ? ['--secrets-file', secretsFile] : []),
+		],
 	}
 }
 

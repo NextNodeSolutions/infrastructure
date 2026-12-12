@@ -49,19 +49,8 @@ export function resourcePlan(
 		}
 		return { binding, name }
 	}
-	const bindings = declaration.buckets.map(bucket => bucket.binding)
-	if (
-		declaration.kind === 'hetzner' &&
-		declaration.postgres &&
-		bindings.includes(POSTGRES_BACKUP_BUCKET)
-	)
-		throw refusal(
-			file,
-			`${POSTGRES_BACKUP_BUCKET} is reserved for PostgreSQL backups`,
-		)
-	if (declaration.kind === 'hetzner' && declaration.postgres?.backups)
-		bindings.push(POSTGRES_BACKUP_BUCKET)
-	const buckets = bindings.map(named)
+	const bindings = bindingsOf(file, declaration)
+	const buckets = bindings.buckets.map(named)
 	const platformBucket = buckets.find(bucket => bucket.name === STATE_BUCKET)
 	if (platformBucket) {
 		throw refusal(
@@ -69,13 +58,51 @@ export function resourcePlan(
 			`the binding ${platformBucket.binding} would bind ${STATE_BUCKET}, the bucket that holds every repository's deployment state. Choose another binding`,
 		)
 	}
-	return {
-		databases:
-			declaration.kind === 'worker'
-				? declaration.databases.map(database => named(database.binding))
-				: [],
-		buckets,
+	return { databases: bindings.databases.map(named), buckets }
+}
+
+function bindingsOf(
+	file: string,
+	declaration: WorkerDeclaration | HetznerDeclaration,
+): {
+	readonly databases: readonly string[]
+	readonly buckets: readonly string[]
+} {
+	const buckets = declaration.buckets.map(bucket => bucket.binding)
+	switch (declaration.kind) {
+		case 'worker':
+			return {
+				databases: declaration.databases.map(
+					database => database.binding,
+				),
+				buckets,
+			}
+		case 'hetzner':
+			return {
+				databases: [],
+				buckets: [
+					...buckets,
+					...backupBuckets(file, declaration, buckets),
+				],
+			}
+		default:
+			throw new Error('Unsupported deployable declaration')
 	}
+}
+
+// PostgreSQL reserves the binding of its backup bucket whether or not backups run.
+function backupBuckets(
+	file: string,
+	{ postgres }: HetznerDeclaration,
+	declared: readonly string[],
+): readonly string[] {
+	if (!postgres) return []
+	if (declared.includes(POSTGRES_BACKUP_BUCKET))
+		throw refusal(
+			file,
+			`${POSTGRES_BACKUP_BUCKET} is reserved for PostgreSQL backups`,
+		)
+	return postgres.backups ? [POSTGRES_BACKUP_BUCKET] : []
 }
 
 export function hasResources(plan: ResourcePlan): boolean {

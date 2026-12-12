@@ -1,5 +1,4 @@
 import {
-	ENVIRONMENT_NAME,
 	serviceHealth,
 	servicesOf,
 	subdomainOf,
@@ -10,6 +9,7 @@ import {
 	decodeBinding,
 	decodeDomain,
 	decodeVariables,
+	ENVIRONMENT_NAME,
 } from './nextnode-worker.ts'
 
 import type {

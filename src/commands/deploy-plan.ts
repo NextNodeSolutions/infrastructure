@@ -10,10 +10,12 @@ import {
 } from '../adapters/github.ts'
 import { isRegistered } from '../adapters/npm.ts'
 import { programRoot } from '../adapters/relocation.ts'
+import { publishesToNpm } from '../domain/deploy-commands.ts'
 import { planOutputs } from '../domain/deploy-outputs.ts'
 import {
 	NOT_A_PROPOSAL,
 	NOTHING_DECLARED,
+	renderLinks,
 	renderProposal,
 	STANDING_MISSING,
 } from '../domain/deploy-summary.ts'
@@ -48,7 +50,7 @@ function npmSetupRows(
 		rows
 			.filter(
 				({ deployable, verdict }) =>
-					deployable.kind === 'package' && verdict.deploys,
+					publishesToNpm(deployable.kind) && verdict.deploys,
 			)
 			.map(async ({ deployable }): Promise<NpmSetupRow> => ({
 				name: deployable.package,
@@ -93,5 +95,7 @@ export async function deployPlan(): Promise<void> {
 		`${event.owner}/${event.repository}`,
 		npmPackages,
 	)
-	writeSummary(setup ? `${plan}\n${setup}` : plan)
+	writeSummary(
+		(setup ? `${plan}\n${setup}` : plan) + renderLinks(surveyed.links),
+	)
 }

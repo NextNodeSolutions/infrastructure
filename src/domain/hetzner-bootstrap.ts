@@ -29,6 +29,12 @@ RuntimeDirectory=tailscale
 WantedBy=multi-user.target
 `
 
+// An application holds up to three networks during a release, and Docker's default pools
+// run out near thirty networks on a shared host.
+const DOCKER_DAEMON = `${JSON.stringify({
+	'default-address-pools': [{ base: '10.200.0.0/16', size: 24 }],
+})}\n`
+
 const HOST_FIREWALL = `#!/bin/sh
 set -eu
 iptables -I INPUT -i br-+ -m conntrack --ctstate NEW -j DROP
@@ -128,6 +134,7 @@ export function cloudInit(
 		file('/root/nextnode-join', '0600', key),
 		file('/root/nextnode-caddyfile', '0600', INITIAL_CADDYFILE),
 		file(SNAPSHOT_SOURCES, '0644', UBUNTU_SOURCES),
+		file('/etc/docker/daemon.json', '0644', DOCKER_DAEMON),
 		file('/usr/local/sbin/nextnode-release', '0700', hostProgram),
 		file('/usr/local/sbin/nextnode-init', '0700', initialize(hostname)),
 		file('/usr/local/sbin/nextnode-firewall', '0700', HOST_FIREWALL),

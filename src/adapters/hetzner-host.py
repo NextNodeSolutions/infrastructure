@@ -21,6 +21,8 @@ from uuid import uuid4
 
 ROOT = Path('/var/lib/nextnode')
 CADDY = ROOT / 'caddy' / 'config'
+DOCKER = '/usr/bin/docker'
+SLOTS = ('blue', 'green')
 PROJECT = re.compile(r'app-[0-9]+-[a-z0-9-]+\Z')
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}\Z')
@@ -79,7 +81,7 @@ def record(path):
 
 
 def compose(path, *command, timeout=300):
-    return run('/usr/bin/docker', 'compose', '--env-file', '/dev/null',
+    return run(DOCKER, 'compose', '--env-file', '/dev/null',
                '--file', str(path / 'compose.json'), *command, timeout=timeout)
 
 
@@ -121,12 +123,35 @@ def load_image(request):
         archive.seek(0)
         verify_image_archive(archive, digest, source)
         archive.seek(0)
-        run('/usr/bin/docker', 'image', 'load', '--quiet', input_file=archive)
-    run('/usr/bin/docker', 'image', 'tag', source, image)
+        run(DOCKER, 'image', 'load', '--quiet', input_file=archive)
+    run(DOCKER, 'image', 'tag', source, image)
 
 
-def service_alias(path, service):
-    name = f'{path.name}/{service}'
+def slot_path(path, slot):
+    return path / 'slots' / slot
+
+
+def slot_project(path, slot):
+    return f'slot-{slot}-{path.name}'
+
+
+def slot_network(path, slot):
+    return f'{slot_project(path, slot)}_default'
+
+
+def slot_of(state):
+    slot = state.get('slot') if state else None
+    if slot is not None and slot not in SLOTS:
+        raise RuntimeError(f'invalid release slot: {slot}')
+    return slot
+
+
+def next_slot(previous):
+    return SLOTS[1] if slot_of(previous) == SLOTS[0] else SLOTS[0]
+
+
+def service_alias(path, service, slot=None):
+    name = f'{path.name}/{slot}/{service}' if slot else f'{path.name}/{service}'
     return 'service-' + hashlib.sha256(name.encode()).hexdigest()[:32]
 
 
@@ -182,7 +207,7 @@ def wait_for_health(url_for, label, seconds, revision=None):
 
 
 def caddy(*command):
-    return run('/usr/bin/docker', 'exec', 'nextnode-caddy', 'caddy', *command)
+    return run(DOCKER, 'exec', 'nextnode-caddy', 'caddy', *command)
 
 
 def reload_caddy():
@@ -191,22 +216,53 @@ def reload_caddy():
           '--address', 'unix//run/nextnode/admin.sock')
 
 
-def caddy_networks():
-    return json.loads(run('/usr/bin/docker', 'container', 'inspect', '--format',
-                          '{{json .NetworkSettings.Networks}}', 'nextnode-caddy'))
+def container_networks(container):
+    return json.loads(run(DOCKER, 'container', 'inspect', '--format',
+                          '{{json .NetworkSettings.Networks}}', container))
+
+
+def connect_network(container, network, alias=None):
+    networks = container_networks(container)
+    if network in networks:
+        aliases = networks[network].get('Aliases') or []
+        if alias is None or alias in aliases:
+            return
+        run(DOCKER, 'network', 'disconnect', network, container)
+    extra = ['--alias', alias] if alias else []
+    run(DOCKER, 'network', 'connect', *extra, network, container)
+
+
+def disconnect_network(container, network):
+    if network in container_networks(container):
+        run(DOCKER, 'network', 'disconnect', network, container)
+
+
+def postgres_container(path):
+    configuration = record(path / 'compose.json')
+    if not configuration or 'postgres' not in configuration['services']:
+        return None
+    container = compose(path, 'ps', '--quiet', 'postgres')
+    return container or None
+
+
+def attach_postgres(path, network):
+    container = postgres_container(path)
+    if not container:
+        raise RuntimeError('PostgreSQL container is not running')
+    connect_network(container, network, alias='postgres')
 
 
 class ServiceStarting(Exception):
     pass
 
 
-def service_url(path, service):
+def service_url(path, network, service):
     name = service['name']
     container = compose(path, 'ps', '--quiet', name)
     if not container:
         raise ServiceStarting(f'{name} has no running container')
-    template = '{{(index .NetworkSettings.Networks "' + path.name + '_default").IPAddress}}'
-    address = run('/usr/bin/docker', 'container', 'inspect', '--format', template, container)
+    template = '{{(index .NetworkSettings.Networks "' + network + '").IPAddress}}'
+    address = run(DOCKER, 'container', 'inspect', '--format', template, container)
     if not address:
         raise ServiceStarting(f'{name} has no container address yet')
     ip = ipaddress.IPv4Address(address)
@@ -391,8 +447,52 @@ def restore_backup(project, cluster=None):
     print(f'{path.name}: WAL replay finished at {replay_lsn} on its private Compose network')
 
 
-def apply(path, request, first=False):
-    revision = request['revision']
+def ensure_postgres(path, database, previous):
+    configuration = {
+        'name': path.name,
+        'services': {'postgres': postgres_service(path, database)},
+        'volumes': {'postgres': {}},
+    }
+    write(path / 'compose.json', json.dumps(configuration))
+    start_postgres(path)
+    previous_slot = slot_of(previous)
+    if previous_slot and previous.get('postgres'):
+        attach_postgres(path, slot_network(path, previous_slot))
+
+
+def start_services(directory, project, network, services):
+    for service in services:
+        name = service['name']
+        compose(directory, 'up', '--detach', '--no-deps', name)
+        wait_for_health(
+            lambda s=service: service_url(directory, network, s),
+            f'{project}/{name}',
+            60,
+        )
+
+
+def stage_slot(path, slot, request):
+    target = slot_path(path, slot)
+    target.mkdir(parents=True, exist_ok=True)
+    project = slot_project(path, slot)
+    network = slot_network(path, slot)
+    services = request['services']
+    configuration = {
+        'name': project,
+        'services': {
+            service['name']: compose_service(
+                service, service_alias(path, service['name'], slot))
+            for service in services
+        },
+    }
+    write(target / 'compose.json', json.dumps(configuration))
+    compose(target, 'up', '--no-start', '--remove-orphans')
+    if request.get('postgres'):
+        attach_postgres(path, network)
+    start_services(target, project, network, services)
+
+
+def ensure_legacy(path, request):
     services = request['services']
     configuration = {'name': path.name, 'services': {
         service['name']: compose_service(service, service_alias(path, service['name']))
@@ -405,41 +505,88 @@ def apply(path, request, first=False):
     write(path / 'compose.json', json.dumps(configuration))
     if database:
         start_postgres(path)
-    routes = []
+    start_services(path, path.name, f'{path.name}_default', services)
+
+
+def switch_caddy(path, request, slot):
+    network = slot_network(path, slot) if slot else f'{path.name}_default'
+    connect_network('nextnode-caddy', network)
+    revision = request['revision']
     lines = []
-    for service in services:
-        name = service['name']
-        compose(path, 'up', '--detach', '--no-deps', name)
-        wait_for_health(lambda: service_url(path, service), f'{path.name}/{name}', 60)
+    routes = []
+    for service in request['services']:
         if route := service.get('route'):
-            upstream = f"{service_alias(path, name)}:{service['port']}"
+            upstream = f"{service_alias(path, service['name'], slot)}:{service['port']}"
             lines.extend(route_lines(path, revision, route, upstream))
             routes.append((route['hostname'], service['healthPath']))
-    network = f'{path.name}_default'
-    if network not in caddy_networks():
-        run('/usr/bin/docker', 'network', 'connect', network, 'nextnode-caddy')
     write(CADDY / f'{path.name}.conf', '\n'.join(lines))
     reload_caddy()
+    return routes
+
+
+def verify_public_routes(routes, revision, first=False):
     status = 200
     for hostname, health_path in routes:
-        status = check_health(f"https://{hostname}{health_path}",
-                              180 if first else 30, revision)
-    compose(path, 'up', '--detach', '--remove-orphans')
+        status = check_health(
+            f'https://{hostname}{health_path}',
+            180 if first else 30,
+            revision,
+        )
     return status
 
 
-def restore(path, previous):
+def retire_slot(path, slot):
+    target = slot_path(path, slot)
+    network = slot_network(path, slot)
+    disconnect_network('nextnode-caddy', network)
+    if pg := postgres_container(path):
+        disconnect_network(pg, network)
+    if (target / 'compose.json').exists():
+        compose(target, 'down', '--remove-orphans')
+
+
+def retire_previous(path, current, previous_slot):
+    if previous_slot:
+        retire_slot(path, previous_slot)
+    else:
+        disconnect_network('nextnode-caddy', f'{path.name}_default')
+        if current.get('postgres'):
+            compose(path, 'up', '--detach', '--remove-orphans')
+    if not current.get('postgres') and (path / 'compose.json').exists():
+        compose(path, 'down', '--remove-orphans')
+
+
+def apply_cutover(path, request, candidate_slot, previous, first=False):
+    if database := request.get('postgres'):
+        ensure_postgres(path, database, previous)
+    stage_slot(path, candidate_slot, request)
+    routes = switch_caddy(path, request, candidate_slot)
+    return verify_public_routes(routes, request['revision'], first=first)
+
+
+def restore(path, previous, candidate_slot):
     if previous:
-        apply(path, previous)
+        previous_slot = slot_of(previous)
+        if previous_slot:
+            if previous.get('postgres'):
+                ensure_postgres(path, previous['postgres'], previous)
+        else:
+            ensure_legacy(path, previous)
+            if not previous.get('postgres'):
+                compose(path, 'up', '--detach', '--remove-orphans')
+        routes = switch_caddy(path, previous, previous_slot)
+        verify_public_routes(routes, previous['revision'])
+        retire_slot(path, candidate_slot)
+        if previous_slot and not previous.get('postgres') and (path / 'compose.json').exists():
+            compose(path, 'down', '--remove-orphans')
         return f"restored {previous['revision']}"
     fragment = CADDY / f'{path.name}.conf'
     fragment.unlink(missing_ok=True)
     reload_caddy()
+    retire_slot(path, candidate_slot)
     if (path / 'compose.json').exists():
-        network = f'{path.name}_default'
-        if network in caddy_networks():
-            run('/usr/bin/docker', 'network', 'disconnect', network, 'nextnode-caddy')
-        compose(path, 'down')
+        disconnect_network('nextnode-caddy', f'{path.name}_default')
+        compose(path, 'down', '--remove-orphans')
     return 'removed the first unhealthy application release'
 
 
@@ -460,23 +607,45 @@ def apply_release(path, request):
     active = path / 'active.json'
     pending = path / 'pending.json'
     previous = record(active)
+    previous_slot = slot_of(previous)
+    candidate_slot = next_slot(previous)
     if pending.exists():
-        print(f'Recovered interrupted release: {restore(path, previous)}', file=sys.stderr)
+        marker = pending.read_text(encoding='utf-8')
+        # The previous host program wrote only a revision to the pending file.
+        transaction = None if REVISION.fullmatch(marker) else json.loads(marker)
+        if transaction and transaction['slot'] == previous_slot:
+            retire_previous(path, previous, transaction['previousSlot'])
+            print('Finished cleanup of the interrupted release', file=sys.stderr)
+        else:
+            print(f'Recovered interrupted release: {restore(path, previous, candidate_slot)}', file=sys.stderr)
         pending.unlink()
-    write(pending, revision)
+    write(pending, json.dumps({'slot': candidate_slot, 'previousSlot': previous_slot}))
+    committed = {**request, 'slot': candidate_slot}
     try:
-        status = apply(path, request, first=previous is None)
-        write(active, json.dumps(request))
+        status = apply_cutover(path, request, candidate_slot, previous, first=previous is None)
+        write(active, json.dumps(committed))
     except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as failure:
         try:
-            restored = restore(path, previous)
+            restored = restore(path, previous, candidate_slot)
         except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as rollback:
             raise RuntimeError(f'Deploy failed: {failure}. Rollback failed: {rollback}') from rollback
         pending.unlink()
         raise RuntimeError(f'Deploy failed: {failure}. Rollback {restored}.') from failure
-    pending.unlink()
-    return {'status': status, 'revision': revision,
-            'previous': previous['revision'] if previous else None}
+    try:
+        retire_previous(path, committed, previous_slot)
+        pending.unlink()
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as error:
+        raise RuntimeError(
+            f'Revision {revision} is serving on slot {candidate_slot}, '
+            f'but retiring the previous slot failed: {error}. '
+            f'Retry Release to clean up the superseded slot.'
+        ) from error
+    return {
+        'status': status,
+        'revision': revision,
+        'previous': previous['revision'] if previous else None,
+        'slot': candidate_slot,
+    }
 
 
 def main():

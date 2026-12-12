@@ -10,10 +10,15 @@ import { inGroup } from '../adapters/github.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
 import { converge } from '../adapters/pulumi.ts'
 import {
+	appSecrets,
 	cloudflareCredentials,
 	provisioningCredentials,
 } from '../adapters/vault.ts'
-import { prepareWrangler, readUpload } from '../adapters/wrangler.ts'
+import {
+	prepareWrangler,
+	readUpload,
+	withWranglerSecrets,
+} from '../adapters/wrangler.ts'
 import { applyMigrations, upload } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { hasResources, NOTHING_PROVISIONED } from '../domain/resources.ts'
@@ -81,21 +86,33 @@ type WorkerReleaseInput = {
 	readonly release: Release
 	readonly account: Account
 	readonly context: ReleaseContext
+	readonly secrets: Readonly<Record<string, string>>
 }
 
 function cloudflareWorkerTarget(input: WorkerReleaseInput): ReleaseTarget {
-	const { release, account, context } = input
+	const { release, account, context, secrets } = input
 	return {
 		currentServing: () => currentWorkerDeployment(account, release.name),
 		deploy: async () => {
-			const uploaded = await uploadRelease(release, account, context)
+			const uploaded = await uploadRelease(
+				release,
+				account,
+				context,
+				secrets,
+			)
 			return {
 				url: addressOf(release.declaration, uploaded),
 				version: uploaded.version,
 			}
 		},
+		// Wrangler keeps every secret it is not given, so only this release's own secret
+		// upload can make Cloudflare refuse to restore the version it replaced.
 		restore: (previous, reason) =>
-			restoreWorkerDeployment(account, release.name, previous, reason),
+			restoreWorkerDeployment(account, release.name, {
+				target: previous,
+				message: reason,
+				isForced: Object.keys(secrets).length > 0,
+			}),
 	}
 }
 
@@ -125,6 +142,12 @@ export async function releaseWorker(
 	const { repository, repositoryId, headSha } = context.event
 	const fetched = await readWorkerCredentials(plan, context)
 	const account = accountOf(fetched.credentials)
+	const secrets = await appSecrets(
+		context.identity,
+		context.vault,
+		context.appVault,
+		declaration.secrets,
+	)
 	const { tags, backend, isFirstHostnameAttachment } = await claimWorker(
 		account,
 		{ repository, repositoryId, deployable, declaration, plan },
@@ -145,7 +168,7 @@ export async function releaseWorker(
 		commit: headSha,
 		healthPath: declaration.healthPath,
 		isFirstHostnameAttachment,
-		target: cloudflareWorkerTarget({ release, account, context }),
+		target: cloudflareWorkerTarget({ release, account, context, secrets }),
 	})
 	// Tag after health verification so a metadata failure cannot block rollback.
 	await tagWorker(account, deployable.name, tags)
@@ -188,6 +211,7 @@ async function uploadRelease(
 	release: Release,
 	account: Account,
 	context: ReleaseContext,
+	secrets: Readonly<Record<string, string>>,
 ): Promise<Uploaded> {
 	const wrangler = prepareWrangler(
 		context.root,
@@ -201,14 +225,17 @@ async function uploadRelease(
 		runInOrder(migrations, wrangler.directory, wrangler.environment),
 	)
 	await inGroup('Upload the Worker', () =>
-		stream(
-			upload(
-				wrangler.program,
-				wrangler.config,
-				short(context.event.headSha),
+		withWranglerSecrets(wrangler, secrets, file =>
+			stream(
+				upload(
+					wrangler.program,
+					wrangler.config,
+					short(context.event.headSha),
+					file,
+				),
+				wrangler.directory,
+				wrangler.environment,
 			),
-			wrangler.directory,
-			wrangler.environment,
 		),
 	)
 	return readUpload(wrangler)

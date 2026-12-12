@@ -20,6 +20,11 @@ export async function originUrl(cwd: string): Promise<string> {
 	return url.trim()
 }
 
+// A file of that name at any depth, the root included.
+export function atAnyDepth(file: string): string {
+	return `:(glob)**/${file}`
+}
+
 // Read from git's index alone, so no tool of the project runs: the listing would otherwise
 // run the program a checkout's own git config names as its fsmonitor.
 export async function directoriesTracking(
@@ -35,7 +40,7 @@ export async function directoriesTracking(
 				'ls-files',
 				'-z',
 				'--',
-				`:(glob)**/${file}`,
+				atAnyDepth(file),
 			],
 		},
 		cwd,
@@ -78,6 +83,14 @@ export async function mergeBase(baseRef: string, cwd: string): Promise<string> {
 		cwd,
 	)
 	return found.trim()
+}
+
+export function fileAt(
+	base: string,
+	path: string,
+	cwd: string,
+): Promise<string> {
+	return capture({ program: 'git', args: ['show', `${base}:${path}`] }, cwd)
 }
 
 export async function hasChangesIn(

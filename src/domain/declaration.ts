@@ -24,6 +24,8 @@ export type WorkerDeclaration = {
 	readonly assets: Assets | undefined
 	readonly cache: Cache | undefined
 	readonly variables: Readonly<Record<string, string>>
+	// Names only: a release reads each value from the repository's vault.
+	readonly secrets: readonly string[]
 	readonly databases: readonly Database[]
 	readonly buckets: readonly Bucket[]
 	readonly domain: string | undefined

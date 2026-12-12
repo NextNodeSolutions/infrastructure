@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { decoder } from '../domain/decode.ts'
@@ -64,6 +64,21 @@ export function prepareWrangler(
 			WRANGLER_SEND_METRICS: 'false',
 			WRANGLER_OUTPUT_FILE_PATH: output,
 		}),
+	}
+}
+
+export async function withWranglerSecrets(
+	wrangler: Wrangler,
+	secrets: Readonly<Record<string, string>>,
+	upload: (file?: string) => Promise<void>,
+): Promise<void> {
+	if (!Object.keys(secrets).length) return upload()
+	const file = join(wrangler.directory, 'secrets.json')
+	writeFileSync(file, JSON.stringify(secrets), { mode: 0o600, flag: 'wx' })
+	try {
+		await upload(file)
+	} finally {
+		unlinkSync(file)
 	}
 }
 

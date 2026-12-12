@@ -22,14 +22,23 @@ export async function deployVerify(): Promise<void> {
 		workspace,
 		() => 'plain',
 	)
-	if (subject.declaration.kind === 'hetzner') {
-		assignedTarget(
-			root,
-			event.repositoryId,
-			subject.deployable,
-			subject.declaration,
-		)
-		refuseUnexpectedImages(artifact, subject.declaration)
+	const { declaration } = subject
+	switch (declaration.kind) {
+		// Their release reads the artifact against the committed declaration.
+		case 'worker':
+		case 'package':
+			break
+		case 'hetzner':
+			assignedTarget(
+				root,
+				event.repositoryId,
+				subject.deployable,
+				declaration,
+			)
+			refuseUnexpectedImages(artifact, declaration)
+			break
+		default:
+			throw new Error('Unsupported deployable declaration')
 	}
-	writeOutputs(verifyOutputs(root, subject.declaration.kind))
+	writeOutputs(verifyOutputs(root, declaration.kind))
 }
