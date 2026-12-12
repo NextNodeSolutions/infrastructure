@@ -265,7 +265,11 @@ def service_url(path, network, service):
     address = run(DOCKER, 'container', 'inspect', '--format', template, container)
     if not address:
         raise ServiceStarting(f'{name} has no container address yet')
-    ip = ipaddress.IPv4Address(address)
+    try:
+        ip = ipaddress.IPv4Address(address)
+    except ValueError as failure:
+        # Docker 29+ formats an unassigned netip.Addr as "invalid IP" while starting.
+        raise ServiceStarting(f'{name} has no valid IPv4 address yet ({address})') from failure
     return f"http://{ip}:{service['port']}{service['healthPath']}"
 
 
