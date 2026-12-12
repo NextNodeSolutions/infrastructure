@@ -20,12 +20,12 @@ import {
 	withWranglerSecrets,
 } from '../adapters/wrangler.ts'
 import { applyMigrations, upload } from '../domain/deploy-commands.ts'
-import { short } from '../domain/deploy-selection.ts'
 import { hasResources, NOTHING_PROVISIONED } from '../domain/resources.ts'
 import { migratedDatabases, releaseConfig } from '../domain/wrangler-config.ts'
 
 import { claimWorker } from './release-claims.ts'
 import { executeDirectRelease } from './release-policy.ts'
+import { restoredWorkerHealthPath } from './release-subject.ts'
 
 import type { Account } from '../adapters/cloudflare-api.ts'
 import type { StateBackend } from '../adapters/cloudflare.ts'
@@ -119,16 +119,18 @@ function cloudflareWorkerTarget(input: WorkerReleaseInput): ReleaseTarget {
 function releasedWorkerFacts(
 	released: ReleasedRevision,
 	commit: string,
-	healthPath: string,
-	plan: ResourcePlan,
+	{ declaration, plan }: Release,
 ): readonly Fact[] {
 	return [
 		['Address', released.url],
-		['Commit', `\`${short(commit)}\``],
+		['Commit', `\`${commit}\``],
 		['Version', `\`${released.version}\``],
 		['Deployment', `\`${released.deploymentId}\``],
 		['Previous deployment', released.previousSummary],
-		['Health', `\`${healthPath}\` answered HTTP ${released.healthStatus}`],
+		[
+			'Health',
+			`\`${declaration.healthPath}\` answered HTTP ${released.healthStatus}`,
+		],
 		...resourceFacts(plan),
 	]
 }
@@ -167,6 +169,8 @@ export async function releaseWorker(
 	const released = await executeDirectRelease({
 		commit: headSha,
 		healthPath: declaration.healthPath,
+		restoredHealthPath: revision =>
+			restoredWorkerHealthPath(context, account, deployable, revision),
 		isFirstHostnameAttachment,
 		target: cloudflareWorkerTarget({ release, account, context, secrets }),
 	})
@@ -175,12 +179,7 @@ export async function releaseWorker(
 	return {
 		name: deployable.name,
 		url: released.url,
-		facts: releasedWorkerFacts(
-			released,
-			headSha,
-			declaration.healthPath,
-			plan,
-		),
+		facts: releasedWorkerFacts(released, headSha, release),
 	}
 }
 
@@ -230,7 +229,7 @@ async function uploadRelease(
 				upload(
 					wrangler.program,
 					wrangler.config,
-					short(context.event.headSha),
+					context.event.headSha,
 					file,
 				),
 				wrangler.directory,

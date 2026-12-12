@@ -42,6 +42,7 @@ export type HealthProbe = (
 export type DirectReleaseRequest = {
 	readonly commit: string
 	readonly healthPath: string
+	readonly restoredHealthPath: (revision: ServingRevision) => Promise<string>
 	readonly isFirstHostnameAttachment: boolean
 	readonly target: ReleaseTarget
 	readonly checkHealth?: HealthProbe
@@ -169,6 +170,7 @@ export async function executeDirectRelease(
 				commit,
 				healthUrl,
 				healthFailure: health.failure,
+				restoredHealthPath: request.restoredHealthPath,
 			}),
 		)
 	}

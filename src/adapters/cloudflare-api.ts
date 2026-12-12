@@ -56,6 +56,24 @@ export function resultOf(reply: Reply, action: string, what: string): Fields {
 	return decode.record(fieldsOf(reply, 'Cloudflare').result, what)
 }
 
+export async function workerVersionMessage(
+	account: Account,
+	worker: string,
+	version: string,
+): Promise<string | undefined> {
+	const payload = resultOf(
+		await ask(
+			account,
+			'GET',
+			`/accounts/${account.id}/workers/scripts/${encodeURIComponent(worker)}/versions/${encodeURIComponent(version)}`,
+		),
+		`read version ${version} of ${worker}`,
+		'the Worker version',
+	)
+	const annotations = decode.optionalRecord(payload, 'annotations')
+	return annotations && decode.optionalString(annotations, 'workers/message')
+}
+
 export function resultsOf(reply: Reply, action: string): readonly Fields[] {
 	if (!isSuccess(reply)) throw refused(reply, action)
 	return decode.records(fieldsOf(reply, 'Cloudflare'), 'result')

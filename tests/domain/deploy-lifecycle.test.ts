@@ -662,6 +662,14 @@ describe('release policy and rollback failure reporting', () => {
 				healthFailure,
 			},
 			{
+				kind: 'restored-health-unavailable',
+				previous,
+				attempted,
+				restored: { id: 'dep-rb', distribution: previous.distribution },
+				healthFailure,
+				reason: 'the Worker version has no NextNode commit message',
+			},
+			{
 				kind: 'restored-unhealthy',
 				previous,
 				attempted,
@@ -678,6 +686,7 @@ describe('release policy and rollback failure reporting', () => {
 				attempted,
 				restored: { id: 'dep-rb', distribution: previous.distribution },
 				healthFailure,
+				restoredHealthUrl: 'https://dev.nextnode.fr/previous-health',
 				restoredStatus: 200,
 			},
 		]
@@ -685,6 +694,12 @@ describe('release policy and rollback failure reporting', () => {
 		for (const outcome of outcomes) {
 			const error = releaseFailure(outcome)
 			expect(error.outcome.kind).toBe(outcome.kind)
+			if (outcome.kind === 'restored') {
+				expect(error.facts).toContainEqual([
+					'Restored health',
+					'`https://dev.nextnode.fr/previous-health` answered HTTP 200',
+				])
+			}
 			expect(
 				error.facts.some(([label]) => label === 'Attempted deployment'),
 			).toBe(true)

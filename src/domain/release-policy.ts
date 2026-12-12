@@ -66,6 +66,14 @@ export type RollbackOutcome =
 			readonly healthFailure: HealthFailure
 	  }
 	| {
+			readonly kind: 'restored-health-unavailable'
+			readonly attempted: AttemptedRelease
+			readonly previous: ServingRevision
+			readonly restored: ServingRevision
+			readonly healthFailure: HealthFailure
+			readonly reason: string
+	  }
+	| {
 			readonly kind: 'restored-unhealthy'
 			readonly previous: ServingRevision
 			readonly attempted: AttemptedRelease
@@ -79,6 +87,7 @@ export type RollbackOutcome =
 			readonly attempted: AttemptedRelease
 			readonly restored: ServingRevision
 			readonly healthFailure: HealthFailure
+			readonly restoredHealthUrl: string
 			readonly restoredStatus: number
 	  }
 

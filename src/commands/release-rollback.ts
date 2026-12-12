@@ -33,6 +33,7 @@ export type RollbackContext = {
 	readonly commit: string
 	readonly healthUrl: string
 	readonly healthFailure: HealthFailure
+	readonly restoredHealthPath: (revision: ServingRevision) => Promise<string>
 }
 
 type ContextWithPrevious = Omit<RollbackContext, 'previous'> & {
@@ -170,17 +171,29 @@ async function verifyRestoredHealth(
 	context: VerifiedRollbackContext,
 	verified: ServingRevision,
 ): Promise<never> {
+	const path = await context
+		.restoredHealthPath(verified)
+		.catch((error: unknown): never => {
+			const reason = causeOf(error)
+			writeLog(`Post-rollback health check unavailable: ${reason}`)
+			throw releaseFailure({
+				kind: 'restored-health-unavailable',
+				previous: context.previous,
+				attempted: context.attempted,
+				restored: verified,
+				healthFailure: context.healthFailure,
+				reason,
+			})
+		})
+	const restoredHealthUrl = `${context.deployed.url}${path}`
 	writeLog(
-		`Probing restored deployment at ${context.healthUrl} (${HEALTH_BUDGET_MS / MS_PER_SECOND}s budget)`,
+		`Probing restored deployment at ${restoredHealthUrl} (${HEALTH_BUDGET_MS / MS_PER_SECOND}s budget)`,
 	)
-	const recovery = await context.checkHealth(context.healthUrl, {
+	const recovery = await context.checkHealth(restoredHealthUrl, {
 		budgetMs: HEALTH_BUDGET_MS,
 		confirmations: CONFIRMATIONS_AFTER_ROLLBACK,
 	})
 	if (!recovery.ok) {
-		writeLog(
-			`Post-rollback health check failed: ${recovery.failure.lastAnswer} within ${recovery.failure.budgetSeconds}s`,
-		)
 		throw releaseFailure({
 			kind: 'restored-unhealthy',
 			previous: context.previous,
@@ -191,7 +204,7 @@ async function verifyRestoredHealth(
 		})
 	}
 	writeLog(
-		`Rollback verified: ${formatRevisionPlain(verified)} serving and ${context.healthUrl} answered HTTP ${recovery.status}`,
+		`Rollback verified: ${formatRevisionPlain(verified)} serving and ${restoredHealthUrl} answered HTTP ${recovery.status}`,
 	)
 	throw releaseFailure({
 		kind: 'restored',
@@ -199,6 +212,7 @@ async function verifyRestoredHealth(
 		attempted: context.attempted,
 		restored: verified,
 		healthFailure: context.healthFailure,
+		restoredHealthUrl,
 		restoredStatus: recovery.status,
 	})
 }
