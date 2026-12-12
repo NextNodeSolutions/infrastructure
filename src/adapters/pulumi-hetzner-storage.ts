@@ -3,12 +3,15 @@ import { createHash } from 'node:crypto'
 import { R2_OBJECT_PERMISSIONS } from '../domain/hetzner-platform.ts'
 import { POSTGRES_BACKUP_BUCKET } from '../domain/resources.ts'
 
+import { isApiTokenActive } from './cloudflare-hetzner.ts'
 import { optionsOf } from './pulumi.ts'
 
 import type * as Cloudflare from '@pulumi/cloudflare'
 import type * as Pulumi from '@pulumi/pulumi'
 import type { PlatformCredentials } from '../domain/platform.ts'
 import type { NamedResource } from '../domain/resources.ts'
+import type { Account } from './cloudflare-api.ts'
+import type { ManagedResource } from './pulumi.ts'
 
 export type StorageSdk = {
 	readonly cloudflare: typeof Cloudflare
@@ -65,6 +68,22 @@ export function bucketAccessOf(
 				resources,
 			}
 		})
+}
+
+export async function missingTokenUrns(
+	account: Account,
+	resources: readonly ManagedResource[],
+): Promise<readonly string[]> {
+	const tokens = resources.filter(
+		({ urn, id }) => id && urn.includes(`::${TOKEN_TYPE}::`),
+	)
+	const checked = await Promise.all(
+		tokens.map(async ({ urn, id }) => ({
+			urn,
+			isActive: id ? await isApiTokenActive(account, id) : false,
+		})),
+	)
+	return checked.filter(({ isActive }) => !isActive).map(({ urn }) => urn)
 }
 
 export function preserveStorageUntilHealthy(

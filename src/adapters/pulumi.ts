@@ -60,13 +60,25 @@ export function optionsOf(importId: string | undefined): CustomResourceOptions {
 	return importId ? { ...KEPT, import: importId } : KEPT
 }
 
-// The URNs of the resources the state holds. A top-level URN ends with ::type::name.
-export function managedIn(exported: Deployment): readonly string[] {
+export type ManagedResource = {
+	readonly urn: string
+	readonly id: string | undefined
+}
+
+export function managedResourcesIn(
+	exported: Deployment,
+): readonly ManagedResource[] {
 	const state = decode.record(exported.deployment, 'the state of the stack')
 	if (!state.resources) return []
-	return decode
-		.records(state, 'resources')
-		.map(resource => decode.string(resource, 'urn'))
+	return decode.records(state, 'resources').map(resource => ({
+		urn: decode.string(resource, 'urn'),
+		id: decode.optionalString(resource, 'id'),
+	}))
+}
+
+// The URNs of the resources the state holds. A top-level URN ends with ::type::name.
+export function managedIn(exported: Deployment): readonly string[] {
+	return managedResourcesIn(exported).map(resource => resource.urn)
 }
 
 // A store the account holds and the state lost, as when its binding left the file and

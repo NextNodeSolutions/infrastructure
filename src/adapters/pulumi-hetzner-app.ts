@@ -7,10 +7,17 @@ import { writeLog } from './github.ts'
 import { decodeResources } from './pulumi-hetzner-output.ts'
 import {
 	bucketAccessOf,
+	missingTokenUrns,
 	objectStorage,
 	preserveStorageUntilHealthy,
 } from './pulumi-hetzner-storage.ts'
-import { KEPT, importsOf, managedIn, openStack } from './pulumi.ts'
+import {
+	KEPT,
+	importsOf,
+	managedIn,
+	managedResourcesIn,
+	openStack,
+} from './pulumi.ts'
 
 import type * as Cloudflare from '@pulumi/cloudflare'
 import type * as Pulumi from '@pulumi/pulumi'
@@ -125,7 +132,8 @@ export async function provisionApp(
 		import('@pulumi/pulumi'),
 	])
 	const sdk = { cloudflare, random, tls, pulumi }
-	const managed = await refreshMissingRoutes(stack, plan)
+	const account = accountOf(plan.credentials)
+	const managed = await refreshMissingResources(stack, account, plan)
 	const routes = missingDnsRecords(plan.existingRoutes, managed)
 	if (routes.length)
 		await stack.import({ resources: routes, generateCode: false })
@@ -147,7 +155,6 @@ export async function provisionApp(
 		program: () => program(bucketImports),
 		exclude,
 	})
-	const account = accountOf(plan.credentials)
 	await Promise.all(
 		plan.publicBuckets.map(bucket => attachPublicBucket(account, bucket)),
 	)
@@ -209,21 +216,27 @@ function databasePasswords(
 	)
 }
 
-async function refreshMissingRoutes(
+async function refreshMissingResources(
 	stack: Stack,
+	account: ReturnType<typeof accountOf>,
 	plan: AppProvision,
 ): Promise<readonly string[]> {
-	const managed = managedIn(await stack.exportStack())
-	const target = managed.filter(urn =>
+	const resources = managedResourcesIn(await stack.exportStack())
+	const managed = resources.map(resource => resource.urn)
+	const missingRoutes = managed.filter(urn =>
 		plan.routes.some(
 			({ hostname }) =>
 				!plan.existingRoutes.has(hostname) &&
 				urn.endsWith(`::${DNS_RECORD_TYPE}::${hostname}`),
 		),
 	)
+	const target = [
+		...missingRoutes,
+		...(await missingTokenUrns(account, resources)),
+	]
 	if (!target.length) return managed
 	writeLog(
-		'Refresh DNS records missing from Cloudflare before provisioning routes',
+		'Refresh DNS records and R2 tokens missing from Cloudflare before provisioning',
 	)
 	await stack.refresh({ target })
 	return managedIn(await stack.exportStack())
