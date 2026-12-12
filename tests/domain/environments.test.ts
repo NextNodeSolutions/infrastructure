@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
+import { callerState, DEPLOY_CALLER } from '../../src/domain/deploy-caller.ts'
 import { deployOutputs } from '../../src/domain/deploy-outputs.ts'
-import {
-	renderEnvironmentProtectionFix,
-	renderLinksByEnvironment,
-} from '../../src/domain/deploy-summary.ts'
+import { renderLinksByEnvironment } from '../../src/domain/deploy-summary.ts'
 import {
 	decodeDeployEnvironment,
 	DEPLOY_ENVIRONMENTS,
+	DISPATCH_ENVIRONMENTS,
 	ENVIRONMENT_SPECS,
 	environmentName,
 	environmentSetupPlan,
@@ -16,6 +15,12 @@ import {
 import { assignedVps } from '../../src/domain/hetzner-assignment.ts'
 import { linked, linksByEnvironment, linksOf } from '../../src/domain/links.ts'
 import { decodeNextnodeToml } from '../../src/domain/nextnode-toml.ts'
+import {
+	deploys,
+	gateReason,
+	refuseUnlessDeploying,
+	refuseUnlessGatePermits,
+} from '../../src/domain/occasion.ts'
 import { Refusal } from '../../src/domain/refusal.ts'
 import { subjectFor, subjectsOf } from '../../src/domain/subject.ts'
 
@@ -73,54 +78,104 @@ describe('environment catalogue, Tailscale tags, and GitHub environment setup', 
 		])
 	})
 
-	it('computes the GitHub environment setup plan respecting approval gates and opt-out', () => {
-		expect(
-			environmentSetupPlan([
-				{ environment: 'dev', approval: false },
-				{ environment: 'staging', approval: true },
-				{ environment: 'production', approval: false },
-			]),
-		).toEqual([
-			{
-				environment: 'dev',
-				githubEnvironment: 'development',
-				requiresReviewers: false,
-			},
-			{
-				environment: 'staging',
-				githubEnvironment: 'staging',
-				requiresReviewers: true,
-			},
-			{
-				environment: 'production',
-				githubEnvironment: 'production',
-				requiresReviewers: false,
-			},
-		])
+	it('computes the GitHub environment setup plan and enforces push vs workflow_dispatch release gates', () => {
+		expect(DISPATCH_ENVIRONMENTS).toEqual(['staging', 'production'])
+		expect(callerState(DEPLOY_CALLER)).toBe('in place')
+		expect(DEPLOY_CALLER).toContain('workflow_dispatch:')
+		expect(DEPLOY_CALLER).toContain("if: github.event_name == 'push'")
 
-		// In a monorepo, any gated production deployable keeps production gated.
 		expect(
 			environmentSetupPlan([
-				{ environment: 'production', approval: false },
-				{ environment: 'production', approval: true },
-				{ environment: undefined, approval: false },
+				{ environment: 'dev' },
+				{ environment: 'staging' },
+				{ environment: 'production' },
 			]),
 		).toEqual([
-			{
-				environment: 'production',
-				githubEnvironment: 'production',
-				requiresReviewers: true,
-			},
+			{ environment: 'dev', githubEnvironment: 'development' },
+			{ environment: 'staging', githubEnvironment: 'staging' },
+			{ environment: 'production', githubEnvironment: 'production' },
 		])
 
 		expect(
-			renderEnvironmentProtectionFix('NextNodeSolutions/canary', [
-				'staging',
-				'production',
+			environmentSetupPlan([
+				{ environment: 'production' },
+				{ environment: 'production' },
+				{ environment: undefined },
 			]),
-		).toContain(
-			'pnpm setup-environments <checkout of NextNodeSolutions/canary>',
+		).toEqual([
+			{ environment: 'production', githubEnvironment: 'production' },
+		])
+
+		const baseRepo = {
+			owner: 'NextNodeSolutions',
+			repository: 'canary',
+			repositoryId: '1',
+			visibility: 'private' as const,
+			defaultBranch: 'main',
+		}
+		const pushMain = {
+			...baseRepo,
+			trigger: 'push' as const,
+			ref: 'refs/heads/main',
+			headSha: 'abc1234',
+		}
+		const dispatchProd = {
+			...baseRepo,
+			trigger: 'workflow_dispatch' as const,
+			ref: 'refs/heads/main',
+			headSha: 'abc1234',
+			environment: 'production' as const,
+		}
+		const dispatchBranch = {
+			...dispatchProd,
+			ref: 'refs/heads/feature',
+		}
+
+		expect(deploys(pushMain)).toBe(true)
+		expect(deploys(dispatchProd)).toBe(true)
+		expect(deploys(dispatchBranch)).toBe(false)
+		expect(() => refuseUnlessDeploying(dispatchBranch)).toThrow(
+			/Only main deploys/,
 		)
+
+		// Push deploys auto targets (dev, production with approval=false) and gates staging/production.
+		expect(
+			gateReason(pushMain, { environment: 'dev', approval: false }),
+		).toBeUndefined()
+		expect(
+			gateReason(pushMain, {
+				environment: 'production',
+				approval: false,
+			}),
+		).toBeUndefined()
+		expect(
+			gateReason(pushMain, { environment: 'production', approval: true }),
+		).toContain('awaits manual dispatch')
+		expect(() =>
+			refuseUnlessGatePermits(pushMain, {
+				name: 'canary',
+				environment: 'production',
+				approval: true,
+			}),
+		).toThrow(/refused by release gate/)
+
+		// workflow_dispatch releases only its explicitly selected environment.
+		expect(
+			gateReason(dispatchProd, {
+				environment: 'production',
+				approval: true,
+			}),
+		).toBeUndefined()
+		expect(
+			gateReason(dispatchProd, { environment: 'dev', approval: false }),
+		).toContain('not targeted by this production dispatch')
+		expect(() =>
+			refuseUnlessGatePermits(dispatchProd, {
+				name: 'canary-staging',
+				environment: 'staging',
+				approval: true,
+			}),
+		).toThrow(/refused by release gate/)
 	})
 })
 

@@ -1,3 +1,4 @@
+import { DISPATCH_ENVIRONMENTS } from './environment.ts'
 import {
 	DEPLOY_BRANCH,
 	NPM_WORKFLOW,
@@ -7,16 +8,26 @@ import {
 
 // The deploy.yml of every repository that declares a deployable, written as the
 // standards' formatter writes YAML so that a project's own format check keeps it as it
-// is. Deploy plan refuses any other content, so what a push to the default branch runs
-// with the deploy credentials is decided in this repository alone.
+// is. Deploy plan refuses any other content, so what a push or manual dispatch on the
+// default branch runs with the deploy credentials is decided in this repository alone.
 export const DEPLOY_CALLER = [
-	'# Deploys every push to main through the NextNode platform. Deploy plan refuses any',
-	'# other content: see https://github.com/NextNodeSolutions/infrastructure.',
+	'# Deploys pushes to main and manual dispatches through the NextNode platform.',
+	'# Deploy plan refuses any other content: see https://github.com/NextNodeSolutions/infrastructure.',
 	'name: Deploy',
 	'',
 	'on:',
 	'    push:',
 	`        branches: [${DEPLOY_BRANCH}]`,
+	'    workflow_dispatch:',
+	'        inputs:',
+	'            environment:',
+	'                description: Environment to deploy',
+	'                required: true',
+	'                type: choice',
+	'                options:',
+	...DISPATCH_ENVIRONMENTS.map(
+		environment => `                    - ${environment}`,
+	),
 	'',
 	'permissions:',
 	'    contents: read',
@@ -33,6 +44,7 @@ export const DEPLOY_CALLER = [
 	'        secrets:',
 	'            NEXTNODE_DEPLOY_INFISICAL_URL: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL }}',
 	'    publish-npm:',
+	"        if: github.event_name == 'push'",
 	'        permissions:',
 	'            actions: read',
 	'            contents: read',

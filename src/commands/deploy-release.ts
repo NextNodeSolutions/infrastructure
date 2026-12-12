@@ -1,5 +1,5 @@
 import { requiredVariable } from '../adapters/environment.ts'
-import { readPushEvent } from '../adapters/event.ts'
+import { readWorkflowEvent } from '../adapters/event.ts'
 import { takeGitHub } from '../adapters/github-api.ts'
 import {
 	createDeployment,
@@ -14,7 +14,7 @@ import { renderJobFailure, renderReleased } from '../domain/deploy-summary.ts'
 import { PRODUCTION } from '../domain/environment.ts'
 import { causeOf } from '../domain/refusal.ts'
 
-import { prepareRelease } from './deploy-job.ts'
+import { isNpmWorkflow, prepareRelease } from './deploy-job.ts'
 import { releaseHetzner } from './release-hetzner.ts'
 import { releasePackage } from './release-package.ts'
 import { releaseWorker } from './release-worker.ts'
@@ -30,7 +30,7 @@ import type { DeployTarget } from './deploy-job.ts'
 // build left. It releases a push to the default branch and refuses every other.
 export async function deployRelease(): Promise<void> {
 	const workspace = requiredVariable('GITHUB_WORKSPACE')
-	const event = readPushEvent()
+	const event = readWorkflowEvent(isNpmWorkflow())
 	const api = takeGitHub(event)
 	const identity = takeRunIdentity()
 	const vault = takeVaultConfig()

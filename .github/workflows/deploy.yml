@@ -3,11 +3,12 @@
 # Every decision is made by the program under src/, which each job fetches at this
 # file's own commit and runs with one line.
 #
-# Each repository's own deploy.yml calls it on a push to its default branch, and it
-# deploys that push and nothing else: on any other push the program asks for no build and
-# no release, and a release started anyway refuses. Deploy plan keeps every repository's
-# deploy.yml to the caller the program writes, and the vault and Tailscale admit only
-# this file at main, called on a push to main in one of its GitHub environments.
+# Each repository's own deploy.yml calls it on a push or manual dispatch on its default
+# branch, and it deploys that branch and nothing else: on any other branch the program
+# asks for no build and no release, and a release started anyway refuses. Pushes deploy
+# auto environments only; gated environments deploy via workflow_dispatch on main.
+# Deploy plan keeps every repository's deploy.yml to the caller the program writes, and
+# the vault and Tailscale admit only this file at main in one of its GitHub environments.
 # The jobs are split by what they hold. Discover and Build read and run the project and
 # hold a token that only reads. Release holds what can deploy, and neither checks out,
 # installs nor runs anything of the project.

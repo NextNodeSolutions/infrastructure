@@ -6,10 +6,7 @@ import {
 	readSubjects,
 } from '../adapters/checkout.ts'
 import { directoriesTracking, originUrl } from '../adapters/git.ts'
-import {
-	authenticatedGitHubUser,
-	configureGitHubEnvironment,
-} from '../adapters/github-environments.ts'
+import { configureGitHubEnvironment } from '../adapters/github-environments.ts'
 import { say } from '../adapters/terminal.ts'
 import { NEXTNODE_FILE } from '../domain/declaration.ts'
 import { environmentSetupPlan } from '../domain/environment.ts'
@@ -18,7 +15,7 @@ import { ENVIRONMENTS_SETUP } from '../domain/platform.ts'
 
 // Run by a person, never by a workflow: reads git-tracked nextnode.toml files only,
 // never running the project's package manager or scripts, and synchronizes GitHub
-// Environments (required reviewers + main-only branch policy) for the repository.
+// Environments (main-only branch policy) for the repository.
 export async function setupEnvironments(
 	argument: string | undefined,
 ): Promise<void> {
@@ -49,22 +46,17 @@ export async function setupEnvironments(
 		])
 		return
 	}
-	const reviewer = await authenticatedGitHubUser()
 	const configured = await Promise.all(
 		plan.map(async entry => {
 			await configureGitHubEnvironment(
 				repository,
 				entry.githubEnvironment,
-				entry.requiresReviewers ? reviewer.id : undefined,
 			)
-			const gate = entry.requiresReviewers
-				? `required reviewer: ${reviewer.login}`
-				: 'auto (no reviewers)'
-			return `- ${entry.githubEnvironment}: ${gate}, branch policy: main`
+			return `- ${entry.githubEnvironment}: branch policy main`
 		}),
 	)
 	say([
-		`${repository}: configuring ${plan.length} GitHub environment(s) as ${reviewer.login}`,
+		`${repository}: configured ${plan.length} GitHub environment(s)`,
 		...configured,
 	])
 }
