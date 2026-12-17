@@ -4,11 +4,16 @@ import { join } from 'node:path'
 import { NEXTNODE_FILE } from '../domain/declaration.ts'
 import { declarationFile } from '../domain/deployable.ts'
 import { ROOT_DIRECTORY } from '../domain/directory.ts'
-import { executorFor, TURBO_FILE, WORKSPACE_FILE } from '../domain/executor.ts'
+import {
+	declaresWorkspacePackages,
+	executorFor,
+	TURBO_FILE,
+	WORKSPACE_FILE,
+} from '../domain/executor.ts'
 import { refusal } from '../domain/refusal.ts'
 import { readToolchain } from '../domain/toolchain.ts'
 
-import { hasFile, readManifest } from './files.ts'
+import { hasFile, readManifest, readOptionalFile } from './files.ts'
 import { listWorkspace } from './pnpm.ts'
 import { subjectForFrom, subjectsFrom } from './subject-reader.ts'
 
@@ -33,7 +38,9 @@ export function readCheckout(project: string): Checkout {
 		manifest,
 		toolchain: readToolchain(manifest),
 		executor: executorFor({
-			hasWorkspaceFile: hasFile(join(project, WORKSPACE_FILE)),
+			hasWorkspaceFile: declaresWorkspacePackages(
+				readOptionalFile(join(project, WORKSPACE_FILE)) ?? '',
+			),
 			hasTurboFile: hasFile(join(project, TURBO_FILE)),
 		}),
 	}

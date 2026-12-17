@@ -1,3 +1,5 @@
+import type { ExternalVault } from './external-repository.ts'
+
 // Runtime variables that name the self-hosted Infisical endpoint and OIDC binding.
 // Audience and environment stay pinned here so a repository cannot redirect OIDC minting
 // to another service's audience.
@@ -14,6 +16,8 @@ export const VAULT_DEFAULTS = {
 
 export type RawVaultConfig = {
 	readonly [Key in keyof typeof VAULT_VARIABLES]: string | undefined
+} & {
+	readonly external?: ExternalVault
 }
 
 export type VaultConfig = {
@@ -42,7 +46,7 @@ function parseVaultUrl(rawUrl: string | undefined): URL {
 	const trimmed = rawUrl?.trim()
 	if (!trimmed) {
 		throw new Error(
-			`${VAULT_VARIABLES.url} is not set: configure the Infisical HTTPS base URL as a GitHub organization secret`,
+			`${VAULT_VARIABLES.url} is not set: configure the Infisical HTTPS base URL as a GitHub Actions secret`,
 		)
 	}
 	try {
@@ -54,7 +58,7 @@ function parseVaultUrl(rawUrl: string | undefined): URL {
 	}
 }
 
-function normalizeVaultEndpoint(rawUrl: string | undefined): {
+export function normalizeVaultEndpoint(rawUrl: string | undefined): {
 	readonly api: string
 	readonly hostname: string
 } {
@@ -91,7 +95,7 @@ function requiredIdentifier(
 	const trimmed = rawIdentifier?.trim()
 	if (!trimmed) {
 		throw new Error(
-			`${variable} is not set: configure it as a GitHub organization variable`,
+			`${variable} is not set: configure it as a GitHub Actions variable`,
 		)
 	}
 	if (WHITESPACE.test(trimmed)) {
@@ -182,6 +186,12 @@ export const APP_VAULT_VARIABLES = {
 	project: 'NEXTNODE_APP_INFISICAL_PROJECT_ID',
 } as const
 
+export const TAILSCALE_CLIENT_VARIABLES = {
+	dev: 'NEXTNODE_DEPLOY_TAILSCALE_DEV_CLIENT_ID',
+	staging: 'NEXTNODE_DEPLOY_TAILSCALE_STAGING_CLIENT_ID',
+	production: 'NEXTNODE_DEPLOY_TAILSCALE_PROD_CLIENT_ID',
+} as const
+
 export const APP_VAULT_AUDIENCE = 'nextnode-app-deploy'
 
 export type HetznerCredentials = PlatformCredentials & {
@@ -204,8 +214,12 @@ export const DEPLOY_WORKFLOW_PATH = `.github/workflows/${DEPLOY_WORKFLOW_FILE}`
 export const DEPLOY_BRANCH = 'main'
 // The workflows of this repository that a repository's deploy.yml calls, at this
 // repository's main, which the vault and Tailscale admit alone.
-const PLATFORM_WORKFLOWS = 'NextNodeSolutions/infrastructure/.github/workflows'
+export const PLATFORM_OWNER = 'NextNodeSolutions'
+const PLATFORM_WORKFLOWS = `${PLATFORM_OWNER}/infrastructure/.github/workflows`
 export const RELEASE_WORKFLOW = `${PLATFORM_WORKFLOWS}/deploy.yml@main`
+export const RELEASE_WORKFLOW_REF = `${PLATFORM_WORKFLOWS}/deploy.yml@refs/heads/${DEPLOY_BRANCH}`
+export const CHECKS_WORKFLOW = `${PLATFORM_WORKFLOWS}/checks.yml@main`
+export const PLAN_WORKFLOW = `${PLATFORM_WORKFLOWS}/deploy-plan.yml@main`
 export const NPM_WORKFLOW = `${PLATFORM_WORKFLOWS}/publish-npm.yml@main`
 // The job of a repository's deploy.yml that calls RELEASE_WORKFLOW: GitHub names each
 // called job after it.

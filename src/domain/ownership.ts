@@ -65,6 +65,10 @@ function ownerOf(repositoryId: string, deployable: string): string {
 	return `${repositoryId}/${deployable}`
 }
 
+export function databaseClaimKey(database: string): string {
+	return `d1/${database}`
+}
+
 export function hostnameClaimKey(hostname: string): string {
 	return `hostnames/${hostname}`
 }
@@ -76,7 +80,7 @@ export function ownershipOf(reservation: Reservation): Ownership {
 		keys: [
 			workerClaimKey(worker),
 			...(hostname ? [hostnameClaimKey(hostname)] : []),
-			...plan.databases.map(database => `d1/${database.name}`),
+			...plan.databases.map(database => databaseClaimKey(database.name)),
 			...plan.buckets.map(bucket => bucketClaimKey(bucket.name)),
 		],
 	}

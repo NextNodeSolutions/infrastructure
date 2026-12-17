@@ -11,7 +11,7 @@ const HOUR_MS = 3_600_000
 // npm drops a trusted publisher that has not published within two days of being set.
 const VALIDATION_HOURS = 48
 const GITHUB_REMOTE =
-	/^(?:[a-z][a-z+]*:\/\/)?(?:[^@/\s]+@)?github\.com(?::\d+)?[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i
+	/^(?:[a-z][a-z+]*:\/\/)?(?:[^@/\s]+@)?github\.com(?::\d+)?[:/]([a-z0-9-]+)\/([a-z0-9_.-]+?)(?:\.git)?\/?$/i
 // The public version npm creates a package with when the first stage of it arrives.
 const NPM_STAGE_VERSION = '0.0.0-stage'
 const STAGING_VERSIONS = [NPM_STAGE_VERSION, PLACEHOLDER.version]
@@ -29,7 +29,7 @@ export function githubRepository(remote: string): string {
 	const parts = GITHUB_REMOTE.exec(remote.trim())
 	if (!parts) {
 		throw new Error(
-			`origin is ${remote.trim()}, which is not a repository on GitHub, where the Deploy workflow runs`,
+			'origin is not a repository on GitHub, where the Deploy workflow runs',
 		)
 	}
 	const [, owner, name] = parts
