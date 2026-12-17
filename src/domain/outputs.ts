@@ -19,9 +19,12 @@ export const NOTHING_TO_CHECK: Outputs = {
 	build: '',
 }
 
-export function outputsFor(toolchain: Toolchain, plan: Plan): Outputs {
+export function outputsFor(
+	toolchain: Toolchain | undefined,
+	plan: Plan,
+): Outputs {
 	return {
-		node: String(toolchain.nodeMajor),
+		node: toolchain ? String(toolchain.nodeMajor) : '',
 		security: JSON.stringify(plan.security),
 		quality: JSON.stringify(plan.quality),
 		merge: JSON.stringify(plan.merge),

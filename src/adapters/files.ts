@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, sep } from 'node:path'
 
 import { decodeManifest, MANIFEST_FILE } from '../domain/manifest.ts'
-import { Refusal } from '../domain/refusal.ts'
+import { Refusal, refusal } from '../domain/refusal.ts'
 
 import type { Manifest } from '../domain/manifest.ts'
 
@@ -42,4 +42,51 @@ export function readManifest(
 	file: string = MANIFEST_FILE,
 ): Manifest {
 	return decodeManifest(readJsonFile(join(root, file), file), file)
+}
+
+// A repo-declared check target must exist and stay strictly inside the checkout after
+// resolving symbolic links, so a link cannot point a check outside the repository.
+function confinedRepoPath(
+	project: string,
+	declared: string,
+	file: string,
+): string {
+	const source = join(project, declared)
+	if (!existsSync(source)) {
+		throw refusal(file, `${declared} does not exist in the repository`)
+	}
+	const resolved = relative(realpathSync(project), realpathSync(source))
+	if (
+		resolved === '' ||
+		isAbsolute(resolved) ||
+		resolved === '..' ||
+		resolved.startsWith(`..${sep}`)
+	) {
+		throw refusal(file, `${declared} resolves outside the repository`)
+	}
+	return source
+}
+
+export function confinedRepoFile(
+	project: string,
+	declared: string,
+	file: string,
+): string {
+	const source = confinedRepoPath(project, declared, file)
+	if (!statSync(source).isFile()) {
+		throw refusal(file, `${declared} must be a regular file`)
+	}
+	return source
+}
+
+export function confinedRepoDirectory(
+	project: string,
+	declared: string,
+	file: string,
+): string {
+	const source = confinedRepoPath(project, declared, file)
+	if (!statSync(source).isDirectory()) {
+		throw refusal(file, `${declared} must be a directory`)
+	}
+	return source
 }

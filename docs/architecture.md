@@ -63,7 +63,7 @@ Node loads the TypeScript sources directly with type stripping and no build step
 
 Third-party packages are dynamically imported only where called, keeping check commands and dependency-free commands (`check-npm-publisher`) runnable with nothing installed.
 
-Jobs that do not run project scripts use the Node version pinned in `.node-version`. Jobs that install, check, or build the project run on the project's declared `engines.node` major, which is why that major must support Node type stripping.
+The program runs on the Node version pinned in `.node-version` unless it checks or builds a pnpm project. Those jobs run on the project's declared `engines.node` major, which must support Node type stripping.
 
 ## Checks
 
@@ -76,9 +76,12 @@ sequenceDiagram
     participant R as Project checkout
     participant N as npm
     participant G as GitHub channels
-    P->>R: read the root manifest
-    alt no manifest
+    P->>R: read the root checks declaration
+    alt no declaration
         P->>G: outputs that select nothing, summary says why
+    else opted in via nextnode-checks.json
+        P->>R: validate opt-in checks and their paths
+        P->>G: write matrices, build, and the discovery summary
     else manifest incomplete
         Note over P,G: refused with an annotation on package.json naming the field
     else
@@ -96,7 +99,7 @@ sequenceDiagram
     end
 ```
 
-Discover validates the root `package.json` before fetching pnpm (via `npm exec --package=pnpm@<version>`), so a bad `packageManager` or `engines.node` always fails with a clear file annotation. Its outputs (`node`, `security`, `quality`, `merge`, `mergeNames`, `build`) are the contract with downstream jobs. Each matrix entry carries a `kind` (`script` or `audit`); script entries and `build` also carry the detected `executor`. `mergeNames` carries only the JSON list of merge check names so the `Ready for review` job stays well below Linux's single environment variable limit even at GitHub's matrix cap. Every output is strictly single-line; values containing line breaks are refused by [src/adapters/github.ts](../src/adapters/github.ts).
+Discover validates the root `package.json` before fetching pnpm (via `npm exec --package=pnpm@<version>`), so a bad `packageManager` or `engines.node` always fails with a clear file annotation. Its outputs (`node`, `security`, `quality`, `merge`, `mergeNames`, `build`) are the contract with downstream jobs. Each matrix entry carries a `kind`. Entries for pnpm scripts and builds carry the detected `executor`. `mergeNames` carries only the JSON list of merge check names so the `Ready for review` job stays well below Linux's single environment variable limit even at GitHub's matrix cap. Every output is strictly single-line; values containing line breaks are refused by [src/adapters/github.ts](../src/adapters/github.ts).
 
 #### Which packages run
 
@@ -123,7 +126,7 @@ Package selection applies to package-scoped checks and `build` only. Repository-
 
 ### Ready for review and merge checks
 
-Checks in [src/domain/checks.ts](../src/domain/checks.ts) belong to two stages: `quality` (runs on every push, drafts included) and `merge` (runs once the pull request is ready for review). `Security audit` always runs in its own `security` matrix on every push.
+Checks in [src/domain/checks.ts](../src/domain/checks.ts) belong to two stages: `quality` (runs on every push, drafts included) and `merge` (runs once the pull request is ready for review). `Security audit` runs in its own `security` matrix for pnpm projects.
 
 When `merge` is non-empty, `Ready for review` runs once before the `merge` matrix expands (a point-in-time check). It checks out nothing of the project, uses `contents: read` and `pull-requests: read`, and reads the pull request's live `draft` boolean from the GitHub API rather than from the event payload — because a re-run keeps the event payload of the first attempt.
 
@@ -140,14 +143,18 @@ sequenceDiagram
     participant J as Job
     participant P as Program
     participant R as Project checkout
-    J->>J: set up pnpm at the declared version and the project's Node with pnpm cache
+    opt pnpm project
+        J->>J: set up the project's pnpm and Node versions
+    end
     J->>P: run with CHECK or BUILD as one JSON variable
-    alt script check or build
+    alt pnpm script check or build
         P->>R: pnpm install --frozen-lockfile
         P->>R: run the executor's commands for the package and script
     else security audit
         P->>P: copy pnpm-lock.yaml beside an empty package.json in RUNNER_TEMP
         P->>P: run pnpm audit --audit-level high there without installing
+    else opted-in repository check or build
+        P->>R: run the selected tool with arguments from the central catalogue
     end
 ```
 
@@ -169,7 +176,7 @@ A workspace root repository-wide check runs with the `single` executor from the 
 | A merge check fails                                           | Its status is red, sibling merge checks finish (`fail-fast: false`), and merge is blocked.                                    |
 | Build fails                                                   | The Build status is red.                                                                                                      |
 | A newer push arrives on the pull request                      | The in-progress run is cancelled.                                                                                             |
-| No root `package.json`                                        | Discover is green, no other job runs, and the summary explains why.                                                           |
+| Neither root checks declaration exists                        | Discover is green, no other job runs, and the summary explains why.                                                           |
 | A dependency has a high or critical advisory                  | Security audit fails and prints the advisories and patched versions.                                                          |
 | No `pnpm-lock.yaml` beside root `package.json`                | Security audit fails with an annotation on `pnpm-lock.yaml`.                                                                  |
 | The program hits an unexpected error                          | The job fails with an error annotation and the step log shows the failing command.                                            |
