@@ -1,5 +1,5 @@
 import { auditLockfile } from '../adapters/audit.ts'
-import { bendEnvironment, installBend } from '../adapters/bend-cli.ts'
+import { bendEnvironment } from '../adapters/bend-cli.ts'
 import { jsonVariable, requiredVariable } from '../adapters/environment.ts'
 import { confinedRepoDirectory, confinedRepoFile } from '../adapters/files.ts'
 import { inGroup } from '../adapters/github.ts'
@@ -35,11 +35,10 @@ export async function check(): Promise<void> {
 			return
 		case 'bend': {
 			confinedRepoFile(project, entry.script, REPO_CHECKS_FILE)
-			const binDirectory = await installBend(entry.version)
 			await stream(
 				bendCheckCommand(entry.script),
 				project,
-				bendEnvironment(binDirectory),
+				await bendEnvironment(entry.version),
 			)
 			return
 		}
