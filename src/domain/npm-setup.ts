@@ -2,7 +2,7 @@ import { scopeRegistry } from './deploy-commands.ts'
 import { markdownTable } from './markdown-table.ts'
 import { PLACEHOLDER } from './npm-stage.ts'
 import { setupInstruction } from './npm-trust.ts'
-import { DEPLOY_WORKFLOW_FILE, NPM_PACKAGE_PAGE } from './platform.ts'
+import { callerFile, NPM_PACKAGE_PAGE } from './platform.ts'
 
 import type { Command } from './commands.ts'
 import type { PublishedAs } from './subject.ts'
@@ -105,7 +105,7 @@ export function trustDeploy(
 		'github',
 		name,
 		'--file',
-		DEPLOY_WORKFLOW_FILE,
+		callerFile(repository.split('/')[0] ?? ''),
 		'--repository',
 		repository,
 		'--allow-publish',
@@ -137,11 +137,11 @@ function outcomeLine(
 	if (outcome.kind === 'nothing to publish')
 		return `${name}: ${version} is on npm already and no release is pending, so nothing was set: npm would drop a trust that no release uses within ${VALIDATION_HOURS} hours. Run this again on the branch that raises the version.`
 	if (outcome.kind === 'trusted already')
-		return `${name}: npm already trusts ${repository} ${DEPLOY_WORKFLOW_FILE}. Nothing changed. A trust that never published within ${VALIDATION_HOURS} hours of being set has expired, and the release of ${version} refuses it: then delete it in the package's settings on npmjs.com and run this again.`
+		return `${name}: npm already trusts ${repository} ${callerFile(repository.split('/')[0] ?? '')}. Nothing changed. A trust that never published within ${VALIDATION_HOURS} hours of being set has expired, and the release of ${version} refuses it: then delete it in the package's settings on npmjs.com and run this again.`
 	const created = outcome.isCreated
 		? `created with npm's public ${NPM_STAGE_VERSION} placeholder (the staged ${PLACEHOLDER.version} behind it stays unapproved and installs nothing), `
 		: ''
-	return `${name}: ${created}npm now trusts ${repository} ${DEPLOY_WORKFLOW_FILE}. The next Deploy run that reaches it publishes ${version}: merge before ${deadline}. Past that the trust expires: delete it in the package's settings on npmjs.com, then run this again.`
+	return `${name}: ${created}npm now trusts ${repository} ${callerFile(repository.split('/')[0] ?? '')}. The next Deploy run that reaches it publishes ${version}: merge before ${deadline}. Past that the trust expires: delete it in the package's settings on npmjs.com, then run this again.`
 }
 
 export function setupReport(
@@ -188,7 +188,7 @@ export function renderNpmSetup(
 		'',
 		`If a package has no visible registry entry, ${setup}.`,
 		'',
-		`To configure an existing entry in npm settings, add a GitHub Actions trusted publisher for organization \`${owner}\`, repository \`${repo}\`, workflow \`${DEPLOY_WORKFLOW_FILE}\`, and an empty environment. Enable **Allow npm publish** and confirm with npm two-factor authentication.`,
+		`To configure an existing entry in npm settings, add a GitHub Actions trusted publisher for organization \`${owner}\`, repository \`${repo}\`, workflow \`${callerFile(owner ?? '')}\`, and an empty environment. Enable **Allow npm publish** and confirm with npm two-factor authentication.`,
 		'',
 		`Complete setup just before merging. npm requires a first successful publication within ${VALIDATION_HOURS} hours. The **npm publisher authorization** job of the run that follows the merge verifies GitHub's identity.`,
 		'',

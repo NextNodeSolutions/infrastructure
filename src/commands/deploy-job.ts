@@ -7,11 +7,12 @@ import {
 	requiredVariable,
 } from '../adapters/environment.ts'
 import { fileHasLine } from '../adapters/files.ts'
-import { branchTip } from '../adapters/github-api.ts'
+import { branchTip, readFileAt } from '../adapters/github-api.ts'
 import { writeSummary } from '../adapters/github.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
-import { needsVault, publishesToNpm } from '../domain/deploy-commands.ts'
+import { deployCaller } from '../domain/deploy-caller.ts'
+import { publishesToNpm } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderFailure } from '../domain/deploy-summary.ts'
 import { decodeDeployEntry } from '../domain/deployable.ts'
@@ -21,21 +22,20 @@ import {
 	refuseUnlessGatePermits,
 } from '../domain/occasion.ts'
 import {
-	DEPLOY_WORKFLOW_PATH,
+	DEPLOY_BRANCH,
+	isExternalOwner,
 	NPM_WORKFLOW,
 	RELEASE_ENVIRONMENT_VARIABLE,
 } from '../domain/platform.ts'
 
-import { verifyExternalRelease } from './external-release.ts'
 import { committedSubject } from './release-subject.ts'
 
 import type { GitHub } from '../adapters/github-api.ts'
+import type { ReleaseCredentials } from '../adapters/github-release-secrets.ts'
 import type { RunIdentity } from '../adapters/run-identity.ts'
-import type { RawAppVault } from '../adapters/vault.ts'
 import type { InstallProfile } from '../domain/deploy-commands.ts'
 import type { DeployEntry } from '../domain/deployable.ts'
 import type { DeployEvent } from '../domain/occasion.ts'
-import type { RawVaultConfig } from '../domain/platform.ts'
 import type { Subject } from '../domain/subject.ts'
 
 const DEPLOYABLE = 'DEPLOYABLE'
@@ -47,8 +47,7 @@ export type ReleaseContext = {
 	readonly root: string
 	readonly artifact: string
 	readonly identity: RunIdentity
-	readonly vault: RawVaultConfig
-	readonly appVault: RawAppVault
+	readonly credentials: ReleaseCredentials
 }
 
 export type DeployTarget = {
@@ -61,13 +60,12 @@ export type PreparedRelease = {
 	readonly target: DeployTarget
 	readonly subject: Subject
 	readonly artifact: string
-	readonly external: RawVaultConfig['external']
 	readonly refuseStaleRelease: () => Promise<void>
 }
 
-export function hasNpmCaller(project: string): boolean {
+export function hasNpmCaller(project: string, owner: string): boolean {
 	return fileHasLine(
-		join(project, DEPLOY_WORKFLOW_PATH),
+		join(project, deployCaller(owner).path),
 		`uses: ${NPM_WORKFLOW}`,
 	)
 }
@@ -133,10 +131,20 @@ export async function prepareRelease(
 	await installDependencies(root, profileFor(requested.kind))
 	const subject = await committedSubject(api, event, requested)
 	refuseUnlessGatePermits(event, subject.deployable)
-	const external = needsVault(subject.declaration.kind)
-		? await verifyExternalRelease(root, api, event, subject)
-		: undefined
+	if (isExternalOwner(event.owner)) {
+		const { path, content } = deployCaller(event.owner)
+		if (
+			event.defaultBranch !== DEPLOY_BRANCH ||
+			optionalVariable('GITHUB_WORKFLOW_REF') !==
+				`${event.owner}/${event.repository}/${path}@${event.ref}` ||
+			(await readFileAt(api, path, event.headSha)) !== content
+		) {
+			throw new Error(
+				`External releases require main and the canonical ${path}`,
+			)
+		}
+	}
 	const artifact = artifactDirectory(workspace)
 	refuseAnythingButFiles(artifact)
-	return { root, target, subject, artifact, external, refuseStaleRelease }
+	return { root, target, subject, artifact, refuseStaleRelease }
 }

@@ -14,21 +14,20 @@ import { NEXTNODE_FILE } from '../domain/declaration.ts'
 import { refuseSharedNames } from '../domain/deployable.ts'
 import { linked, linksByEnvironment } from '../domain/links.ts'
 import { MANIFEST_FILE } from '../domain/manifest.ts'
+import { isExternalOwner } from '../domain/platform.ts'
 import { refusal } from '../domain/refusal.ts'
 
 import { planRows } from './deploy-verdicts.ts'
-import { assignedTarget } from './hetzner-job.ts'
+import { assignedTarget, readAssignments } from './hetzner-job.ts'
 
 import type { Checkout } from '../adapters/checkout.ts'
 import type { GitHub } from '../adapters/github-api.ts'
 import type { PlanRow } from '../domain/deploy-summary.ts'
 import type { LinksByEnvironment } from '../domain/links.ts'
 import type { RunRepository } from '../domain/occasion.ts'
-import type { Subject } from '../domain/subject.ts'
 
 export type Survey = {
 	readonly checkout: Checkout
-	readonly subjects: readonly Subject[]
 	readonly rows: readonly PlanRow[]
 	readonly links: LinksByEnvironment
 }
@@ -76,8 +75,10 @@ export async function survey(
 				break
 			case 'hetzner':
 				assignedTarget(
-					programRoot(),
-					event.repositoryId,
+					readAssignments(
+						isExternalOwner(event.owner) ? project : programRoot(),
+					),
+					event,
 					deployable,
 					declaration,
 				)
@@ -91,5 +92,5 @@ export async function survey(
 		checkout,
 		checkedOut: await revisionAt(project),
 	})
-	return { checkout, subjects, rows, links }
+	return { checkout, rows, links }
 }

@@ -7,7 +7,7 @@ import {
 } from '../adapters/github-deployments.ts'
 import { writeSummary } from '../adapters/github.ts'
 import { takeRunIdentity } from '../adapters/run-identity.ts'
-import { takeAppVaultConfig, takeVaultConfig } from '../adapters/vault.ts'
+import { takeReleaseCredentials } from '../adapters/vault.ts'
 import { installProfileOf } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderJobFailure, renderReleased } from '../domain/deploy-summary.ts'
@@ -33,14 +33,16 @@ export async function deployRelease(): Promise<void> {
 	const event = readWorkflowEvent(isNpmWorkflow())
 	const api = takeGitHub(event)
 	const identity = takeRunIdentity()
-	const rawVault = takeVaultConfig()
-	const appVault = takeAppVaultConfig()
-	const { root, target, subject, artifact, external, refuseStaleRelease } =
+	const credentials = takeReleaseCredentials(
+		event.owner,
+		identity,
+		!isNpmWorkflow(),
+	)
+	const { root, target, subject, artifact, refuseStaleRelease } =
 		await prepareRelease(api, event, workspace, kind =>
 			installProfileOf(kind, 'release'),
 		)
-	const vault = external ? { ...rawVault, external } : rawVault
-	const context = { api, event, root, artifact, identity, vault, appVault }
+	const context = { api, event, root, artifact, identity, credentials }
 	const { deployable, declaration } = subject
 	const isProduction =
 		!deployable.environment || deployable.environment === PRODUCTION

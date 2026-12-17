@@ -1,5 +1,3 @@
-import type { ExternalVault } from './external-repository.ts'
-
 // Runtime variables that name the self-hosted Infisical endpoint and OIDC binding.
 // Audience and environment stay pinned here so a repository cannot redirect OIDC minting
 // to another service's audience.
@@ -16,8 +14,6 @@ export const VAULT_DEFAULTS = {
 
 export type RawVaultConfig = {
 	readonly [Key in keyof typeof VAULT_VARIABLES]: string | undefined
-} & {
-	readonly external?: ExternalVault
 }
 
 export type VaultConfig = {
@@ -58,7 +54,7 @@ function parseVaultUrl(rawUrl: string | undefined): URL {
 	}
 }
 
-export function normalizeVaultEndpoint(rawUrl: string | undefined): {
+function normalizeVaultEndpoint(rawUrl: string | undefined): {
 	readonly api: string
 	readonly hostname: string
 } {
@@ -208,13 +204,14 @@ export const STATE_BUCKET = 'nextnode-ci-state'
 
 // The workflow of each repository that every release runs in. npm trusts it per package by
 // this file name alone.
-export const DEPLOY_WORKFLOW_FILE = 'deploy.yml'
+const DEPLOY_WORKFLOW_FILE = 'deploy.yml'
+export const EXTERNAL_WORKFLOW_FILE = 'nextnode.yml'
 export const DEPLOY_WORKFLOW_PATH = `.github/workflows/${DEPLOY_WORKFLOW_FILE}`
 // The only branch that deploys: the vault and Tailscale admit a push to it alone.
 export const DEPLOY_BRANCH = 'main'
 // The workflows of this repository that a repository's deploy.yml calls, at this
 // repository's main, which the vault and Tailscale admit alone.
-export const PLATFORM_OWNER = 'NextNodeSolutions'
+const PLATFORM_OWNER = 'NextNodeSolutions'
 const PLATFORM_WORKFLOWS = `${PLATFORM_OWNER}/infrastructure/.github/workflows`
 export const RELEASE_WORKFLOW = `${PLATFORM_WORKFLOWS}/deploy.yml@main`
 export const RELEASE_WORKFLOW_REF = `${PLATFORM_WORKFLOWS}/deploy.yml@refs/heads/${DEPLOY_BRANCH}`
@@ -240,3 +237,32 @@ export const SIGSTORE = {
 	transparencyLog: 'https://rekor.sigstore.dev',
 	search: 'https://search.sigstore.dev/',
 } as const
+
+export const APP_SECRETS_VARIABLE = 'NEXTNODE_APP_SECRETS'
+
+export const DIRECT_RELEASE_SECRETS = [
+	...Object.values(PLATFORM_SECRETS),
+	...Object.values(HETZNER_SECRETS),
+	APP_SECRETS_VARIABLE,
+]
+
+export function isExternalOwner(owner: string): boolean {
+	return owner.toLowerCase() !== PLATFORM_OWNER.toLowerCase()
+}
+
+export function callerFile(owner: string): string {
+	return isExternalOwner(owner)
+		? EXTERNAL_WORKFLOW_FILE
+		: DEPLOY_WORKFLOW_FILE
+}
+
+export function releaseCredentialMode(
+	owner: string,
+	hasVault: boolean,
+): 'vault' | 'github' {
+	if (hasVault) return 'vault'
+	if (isExternalOwner(owner)) return 'github'
+	throw new Error(
+		`${VAULT_VARIABLES.url} is required for organization releases`,
+	)
+}

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { decoder } from '../domain/decode.ts'
-import { DEPLOY_BRANCH, VAULT_VARIABLES } from '../domain/platform.ts'
+import { DEPLOY_BRANCH } from '../domain/platform.ts'
 
 import { capture, withInput } from './processes.ts'
 
@@ -162,30 +162,5 @@ export function readGitHubRepository(repository: string): Promise<{
 			ownerId: String(decode.number(owner, 'id')),
 			defaultBranch: decode.string(entry, 'default_branch'),
 		}
-	})
-}
-
-export function verifyActionsSettings(
-	repository: string,
-	names: readonly string[],
-	environment?: GitHubEnvironment,
-): Promise<void> {
-	return inEmptyDirectory(async cwd => {
-		const root = `/repos/${repository}`
-		const variables = environment
-			? `${root}/environments/${environment}/variables`
-			: `${root}/actions/variables`
-		await Promise.all(
-			names.map(async name => {
-				const variable = await githubFields(cwd, `${variables}/${name}`)
-				if (!decode.string(variable, 'value').trim())
-					throw new Error(`${repository}: ${name} has no value`)
-			}),
-		)
-		if (environment) return
-		await githubFields(
-			cwd,
-			`${root}/actions/secrets/${VAULT_VARIABLES.url}`,
-		)
 	})
 }

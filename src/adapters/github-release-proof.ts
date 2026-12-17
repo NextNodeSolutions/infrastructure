@@ -1,4 +1,5 @@
 import { decoder } from '../domain/decode.ts'
+import { deployCaller } from '../domain/deploy-caller.ts'
 import {
 	DEPLOY_BRANCH,
 	DEPLOY_WORKFLOW_PATH,
@@ -70,6 +71,14 @@ function isDeployRunEvent(event: unknown): boolean {
 	return event === 'push' || event === 'workflow_dispatch'
 }
 
+function matchesCallerPath(run: Fields): boolean {
+	// Keep successful releases from before the external caller migration as baselines.
+	if (run.path === DEPLOY_WORKFLOW_PATH) return true
+	const repository = decode.record(run.repository, 'repository')
+	const [owner = ''] = decode.string(repository, 'full_name').split('/')
+	return run.path === deployCaller(owner).path
+}
+
 async function wasReleasedByPipeline(
 	api: GitHub,
 	proof: ReleaseProof,
@@ -82,7 +91,7 @@ async function wasReleasedByPipeline(
 	const run = fieldsOf(reply, 'release run')
 	if (
 		!isDeployRunEvent(run.event) ||
-		run.path !== DEPLOY_WORKFLOW_PATH ||
+		!matchesCallerPath(run) ||
 		run.head_branch !== DEPLOY_BRANCH ||
 		run.head_sha !== proof.commit ||
 		!callsReleaseWorkflow(run)

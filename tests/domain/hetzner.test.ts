@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { assignedTarget } from '../../src/commands/hetzner-job.ts'
 import { assignedVps } from '../../src/domain/hetzner-assignment.ts'
 import { cloudInit } from '../../src/domain/hetzner-bootstrap.ts'
 import {
@@ -609,6 +610,48 @@ describe('Hetzner assignments, resources, ownership, and Cloudflare proxy routes
 			},
 		},
 	}
+
+	it('keeps an external assignment in the repository and release environment namespace', () => {
+		const subject = subjectOf('portal', '.', {
+			manifest: { name: 'portal' },
+			toml: {
+				deploy: { vps: 'prod-1' },
+				environments: { production: { domain: 'app.nextnode.fr' } },
+				hetzner: { port: 3000 },
+			},
+		})
+		if (subject.declaration.kind !== 'hetzner')
+			throw new Error('expected hetzner subject')
+		const shared = {
+			'prod-1': {
+				...vpsConfig['prod-1'],
+				environments: ['dev', 'production'],
+			},
+		}
+		expect(
+			assignedTarget(
+				shared,
+				{ owner: 'third-party', repositoryId: '42' },
+				subject.deployable,
+				subject.declaration,
+			),
+		).toMatchObject({
+			id: 'external-42-production-prod-1',
+			name: 'nextnode-vps-external-42-production-prod-1',
+			environments: ['production'],
+		})
+		expect(
+			assignedTarget(
+				shared,
+				{ owner: 'NextNodeSolutions', repositoryId: '42' },
+				subject.deployable,
+				subject.declaration,
+			),
+		).toMatchObject({
+			id: 'prod-1',
+			environments: ['dev', 'production'],
+		})
+	})
 
 	it('resolves authorized VPS assignments and refuses unknown VPS IDs, unauthorized hostnames, or invalid config', () => {
 		const subject = subjectOf('portal', 'apps/portal', {

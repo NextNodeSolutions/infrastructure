@@ -2,6 +2,11 @@ import { DISPATCH_ENVIRONMENTS } from './environment.ts'
 import {
 	CHECKS_WORKFLOW,
 	DEPLOY_BRANCH,
+	DEPLOY_WORKFLOW_PATH,
+	DIRECT_RELEASE_SECRETS,
+	EXTERNAL_WORKFLOW_FILE,
+	isExternalOwner,
+	VAULT_VARIABLES,
 	NPM_WORKFLOW,
 	PLAN_WORKFLOW,
 	RELEASE_CALLER_JOB,
@@ -12,12 +17,7 @@ import {
 // standards' formatter writes YAML so that a project's own format check keeps it as it
 // is. Deploy plan refuses any other content, so what a push or manual dispatch on the
 // default branch runs with the deploy credentials is decided in this repository alone.
-export const DEPLOY_CALLER = [
-	'# Deploys pushes to main and manual dispatches through the NextNode platform.',
-	'# Deploy plan refuses any other content: see https://github.com/NextNodeSolutions/infrastructure.',
-	'name: Deploy',
-	'',
-	'on:',
+const RELEASE_TRIGGERS = [
 	'    push:',
 	`        branches: [${DEPLOY_BRANCH}]`,
 	'    workflow_dispatch:',
@@ -31,6 +31,27 @@ export const DEPLOY_CALLER = [
 		environment => `                    - ${environment}`,
 	),
 	'',
+]
+
+const NPM_CALLER_JOB = [
+	'    publish-npm:',
+	"        if: github.event_name == 'push'",
+	'        permissions:',
+	'            actions: read',
+	'            contents: read',
+	'            deployments: write',
+	'            id-token: write',
+	`        uses: ${NPM_WORKFLOW}`,
+	'',
+]
+
+export const DEPLOY_CALLER = [
+	'# Deploys pushes to main and manual dispatches through the NextNode platform.',
+	'# Deploy plan refuses any other content: see https://github.com/NextNodeSolutions/infrastructure.',
+	'name: Deploy',
+	'',
+	'on:',
+	...RELEASE_TRIGGERS,
 	'permissions:',
 	'    contents: read',
 	'',
@@ -45,48 +66,68 @@ export const DEPLOY_CALLER = [
 	`        uses: ${RELEASE_WORKFLOW}`,
 	'        secrets:',
 	'            NEXTNODE_DEPLOY_INFISICAL_URL: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL }}',
-	'    publish-npm:',
-	"        if: github.event_name == 'push'",
-	'        permissions:',
-	'            actions: read',
-	'            contents: read',
-	'            deployments: write',
-	'            id-token: write',
-	`        uses: ${NPM_WORKFLOW}`,
-	'',
+	...NPM_CALLER_JOB,
 ].join('\n')
 
 export type CallerState = 'in place' | 'missing' | 'changed'
 
-export function callerState(content: string | undefined): CallerState {
+export function callerState(
+	content: string | undefined,
+	expected = DEPLOY_CALLER,
+): CallerState {
 	if (!content) return 'missing'
-	return content === DEPLOY_CALLER ? 'in place' : 'changed'
+	return content === expected ? 'in place' : 'changed'
 }
 
-export const PR_WORKFLOW_PATH = '.github/workflows/nextnode-pr.yml'
-export const PR_CALLER = [
-	'# Pull request checks and deployment planning run in the NextNode platform.',
-	'name: NextNode PR',
+export const EXTERNAL_WORKFLOW_PATH = `.github/workflows/${EXTERNAL_WORKFLOW_FILE}`
+
+export const EXTERNAL_CALLER = [
+	'# Runs pull request checks and releases through the NextNode platform.',
+	'name: NextNode',
 	'',
 	'on:',
 	'    pull_request:',
 	`        branches: [${DEPLOY_BRANCH}]`,
 	'        types: [opened, synchronize, reopened, ready_for_review]',
-	'',
+	...RELEASE_TRIGGERS,
 	'permissions:',
 	'    contents: read',
 	'',
 	'jobs:',
 	'    checks:',
+	"        if: github.event_name == 'pull_request'",
 	'        permissions:',
 	'            contents: read',
 	'            pull-requests: read',
 	`        uses: ${CHECKS_WORKFLOW}`,
 	'    deploy-plan:',
+	"        if: github.event_name == 'pull_request'",
 	'        permissions:',
 	'            actions: read',
 	'            contents: read',
 	'            deployments: read',
 	`        uses: ${PLAN_WORKFLOW}`,
-	'',
+	`    ${RELEASE_CALLER_JOB}:`,
+	"        if: github.event_name != 'pull_request'",
+	'        permissions:',
+	'            actions: read',
+	'            contents: read',
+	'            deployments: write',
+	'            id-token: write',
+	'            packages: write',
+	`        uses: ${RELEASE_WORKFLOW}`,
+	'        secrets:',
+	...[VAULT_VARIABLES.url, ...DIRECT_RELEASE_SECRETS].map(
+		name => `            ${name}: \${{ secrets.${name} }}`,
+	),
+	...NPM_CALLER_JOB,
 ].join('\n')
+
+export function deployCaller(owner: string): {
+	readonly path: string
+	readonly content: string
+} {
+	return isExternalOwner(owner)
+		? { path: EXTERNAL_WORKFLOW_PATH, content: EXTERNAL_CALLER }
+		: { path: DEPLOY_WORKFLOW_PATH, content: DEPLOY_CALLER }
+}

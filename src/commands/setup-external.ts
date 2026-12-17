@@ -1,22 +1,18 @@
 import { basename, posix, resolve } from 'node:path'
-import { text } from 'node:stream/consumers'
 
 import { parseJson } from '../adapters/files.ts'
 import { fileAt, filesAt, originUrl, revisionAt } from '../adapters/git.ts'
 import {
 	configureGitHubEnvironment,
 	readGitHubRepository,
-	verifyActionsSettings,
 	verifyMainOnlyEnvironment,
 } from '../adapters/github-environments.ts'
 import { subjectsFrom } from '../adapters/subject-reader.ts'
 import { say } from '../adapters/terminal.ts'
-import { vaultHostnameDigest } from '../adapters/vault.ts'
 import { NEXTNODE_FILE } from '../domain/declaration.ts'
 import {
-	DEPLOY_CALLER,
-	PR_CALLER,
-	PR_WORKFLOW_PATH,
+	EXTERNAL_CALLER,
+	EXTERNAL_WORKFLOW_PATH,
 } from '../domain/deploy-caller.ts'
 import { refuseSharedNames } from '../domain/deployable.ts'
 import { environmentSetupPlan } from '../domain/environment.ts'
@@ -24,45 +20,16 @@ import {
 	declaresWorkspacePackages,
 	WORKSPACE_FILE,
 } from '../domain/executor.ts'
-import { isExternalOwner } from '../domain/external-repository.ts'
-import {
-	identityVariables,
-	renderExternalSetup,
-	repoVariables,
-} from '../domain/external-setup.ts'
+import { renderExternalSetup } from '../domain/external-setup.ts'
+import { VPS_ASSIGNMENTS_FILE } from '../domain/hetzner-assignment.ts'
 import { decodeManifest, MANIFEST_FILE } from '../domain/manifest.ts'
 import { githubRepository } from '../domain/npm-setup.ts'
-import {
-	DEPLOY_BRANCH,
-	DEPLOY_WORKFLOW_PATH,
-	normalizeVaultEndpoint,
-} from '../domain/platform.ts'
+import { DEPLOY_BRANCH, isExternalOwner } from '../domain/platform.ts'
 import { readToolchain } from '../domain/toolchain.ts'
 
-import type { ExternalWorker } from '../domain/external-repository.ts'
-import type { ExternalSetup } from '../domain/external-setup.ts'
-import type { Subject } from '../domain/subject.ts'
+import { assignedTarget } from './hetzner-job.ts'
 
-function worker(
-	subject: Subject,
-): ExternalWorker & { readonly name: string; readonly hasAppVault: boolean } {
-	const { deployable, declaration } = subject
-	const { environment } = deployable
-	if (declaration.kind !== 'worker' || !environment)
-		throw new Error(
-			'External release setup expects only Worker declarations',
-		)
-	if (environment !== 'dev' && !declaration.approval)
-		throw new Error(
-			`${deployable.name}: keep approval enabled for external staging and production`,
-		)
-	return {
-		name: deployable.name,
-		environment,
-		domain: declaration.domain,
-		hasAppVault: declaration.secrets.length > 0,
-	}
-}
+import type { Subject } from '../domain/subject.ts'
 
 function committedDirectories(
 	paths: readonly string[],
@@ -81,18 +48,18 @@ function committedDirectories(
 async function checkedSubjects(
 	project: string,
 	repository: string,
+	repositoryId: string,
 ): Promise<readonly Subject[]> {
 	const commit = await revisionAt(project)
 	const read = (file: string): Promise<string> =>
 		fileAt(commit, file, project)
-	if ((await read(DEPLOY_WORKFLOW_PATH)) !== DEPLOY_CALLER) {
+	const paths = await filesAt(commit, project)
+	if (
+		!paths.includes(EXTERNAL_WORKFLOW_PATH) ||
+		(await read(EXTERNAL_WORKFLOW_PATH)) !== EXTERNAL_CALLER
+	) {
 		throw new Error(
-			`${DEPLOY_WORKFLOW_PATH} must match pnpm --silent setup-external --print-deploy`,
-		)
-	}
-	if ((await read(PR_WORKFLOW_PATH)) !== PR_CALLER) {
-		throw new Error(
-			`${PR_WORKFLOW_PATH} must match pnpm --silent setup-external --print-pr`,
+			`${EXTERNAL_WORKFLOW_PATH} must match pnpm --silent setup-external --print-workflow`,
 		)
 	}
 	readToolchain(
@@ -101,36 +68,74 @@ async function checkedSubjects(
 			MANIFEST_FILE,
 		),
 	)
-	const paths = await filesAt(commit, project)
 	const isWorkspace =
 		paths.includes(WORKSPACE_FILE) &&
 		declaresWorkspacePackages(await read(WORKSPACE_FILE))
-	const directories = committedDirectories(paths, isWorkspace)
 	const subjects = (
 		await Promise.all(
-			directories.map(directory =>
+			committedDirectories(paths, isWorkspace).map(directory =>
 				subjectsFrom(basename(repository), directory, read),
 			),
 		)
 	).flat()
 	if (!subjects.length)
 		throw new Error(
-			`${repository}: commit a Worker declaration before onboarding`,
+			`${repository}: commit a deployable declaration before onboarding`,
 		)
 	refuseSharedNames(subjects.map(subject => subject.deployable))
+	await verifyAssignments(read, repository, repositoryId, subjects)
 	return subjects
 }
 
-const USAGE = 'usage: pnpm setup-external <checkout> [--configure | --verify]'
-type SetupMode = '--configure' | '--verify'
+async function verifyAssignments(
+	read: (file: string) => Promise<string>,
+	repository: string,
+	repositoryId: string,
+	subjects: readonly Subject[],
+): Promise<void> {
+	const targets = subjects.filter(
+		subject => subject.declaration.kind === 'hetzner',
+	)
+	if (!targets.length) return
+	const [owner = ''] = repository.split('/')
+	const assignments = parseJson(
+		await read(VPS_ASSIGNMENTS_FILE),
+		VPS_ASSIGNMENTS_FILE,
+	)
+	for (const { deployable, declaration } of targets) {
+		if (declaration.kind === 'hetzner')
+			assignedTarget(
+				assignments,
+				{ owner, repositoryId },
+				deployable,
+				declaration,
+			)
+	}
+}
 
-async function externalSetup(argument: string): Promise<ExternalSetup> {
+const USAGE =
+	'usage: pnpm setup-external --print-workflow | <checkout> [--configure | --verify]'
+
+export async function setupExternal([
+	argument,
+	mode,
+	...extra
+]: readonly string[]): Promise<void> {
+	if (argument === '--print-workflow' && !mode && !extra.length) {
+		process.stdout.write(EXTERNAL_CALLER)
+		return
+	}
+	if (
+		!argument ||
+		argument.startsWith('-') ||
+		extra.length ||
+		(mode && mode !== '--configure' && mode !== '--verify')
+	)
+		throw new Error(USAGE)
 	const project = resolve(argument)
 	const repository = githubRepository(await originUrl(project))
 	if (!isExternalOwner(repository.split('/')[0] ?? ''))
 		throw new Error('Organization repositories use pnpm setup-environments')
-	const subjects = await checkedSubjects(project, repository)
-	const workers = subjects.map(worker)
 	const metadata = await readGitHubRepository(repository)
 	if (
 		metadata.name.toLowerCase() !== repository.toLowerCase() ||
@@ -140,88 +145,18 @@ async function externalSetup(argument: string): Promise<ExternalSetup> {
 			`${repository}: origin must match the canonical repository and its default branch must be ${DEPLOY_BRANCH}`,
 		)
 	}
-	return {
-		repository: metadata.name,
-		id: metadata.id,
-		ownerId: metadata.ownerId,
-		workers: Object.fromEntries(
-			workers.map(({ name, environment, domain }) => [
-				name,
-				{ environment, domain },
-			]),
-		),
-		environments: environmentSetupPlan(workers).map(
-			({ environment, githubEnvironment }) => ({
-				environment,
-				githubEnvironment,
-				hasAppVault: workers.some(
-					workerTarget =>
-						workerTarget.environment === environment &&
-						workerTarget.hasAppVault,
-				),
-			}),
-		),
-	}
-}
-
-async function applySetup(
-	setup: ExternalSetup,
-	mode: SetupMode,
-): Promise<void> {
-	const { repository, environments } = setup
+	const subjects = await checkedSubjects(project, metadata.name, metadata.id)
+	const environments = environmentSetupPlan(
+		subjects.map(({ deployable }) => deployable),
+	)
+	say(renderExternalSetup(metadata, environments, subjects))
+	if (!mode) return
 	await Promise.all(
-		environments.map(async ({ githubEnvironment, hasAppVault }) => {
+		environments.map(async ({ githubEnvironment }) => {
 			if (mode === '--configure')
 				await configureGitHubEnvironment(repository, githubEnvironment)
 			await verifyMainOnlyEnvironment(repository, githubEnvironment)
-			if (mode === '--verify')
-				await verifyActionsSettings(
-					repository,
-					identityVariables(hasAppVault),
-					githubEnvironment,
-				)
 		}),
 	)
-	if (mode === '--verify') {
-		await verifyActionsSettings(repository, repoVariables(environments))
-		say([
-			'Verified GitHub environment branch policies and Actions settings.',
-		])
-	}
-}
-
-export async function setupExternal([
-	argument,
-	mode,
-	...extra
-]: readonly string[]): Promise<void> {
-	if (
-		!argument ||
-		extra.length ||
-		(mode && mode !== '--configure' && mode !== '--verify')
-	)
-		throw new Error(USAGE)
-	if (!mode) {
-		switch (argument) {
-			case '--print-deploy':
-				process.stdout.write(DEPLOY_CALLER)
-				return
-			case '--print-pr':
-				process.stdout.write(PR_CALLER)
-				return
-			case '--vault-pin':
-				say([
-					vaultHostnameDigest(
-						normalizeVaultEndpoint(await text(process.stdin))
-							.hostname,
-					),
-				])
-				return
-		}
-	}
-	if (argument.startsWith('-')) throw new Error(USAGE)
-	const setup = await externalSetup(argument)
-	say(renderExternalSetup(setup))
-	if (mode === '--configure' || mode === '--verify')
-		await applySetup(setup, mode)
+	say(['Verified GitHub environment branch policies.'])
 }

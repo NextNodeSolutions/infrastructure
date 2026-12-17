@@ -45,10 +45,6 @@ const NEEDS_OF_KIND: Record<
 	hetzner: { build: 'plain', release: 'deploying', vault: true, npm: false },
 }
 
-export function needsVault(kind: Declaration['kind']): boolean {
-	return NEEDS_OF_KIND[kind].vault
-}
-
 export function publishesToNpm(kind: Declaration['kind']): boolean {
 	return NEEDS_OF_KIND[kind].npm
 }

@@ -143,7 +143,7 @@ Worker keys follow Wrangler's schema, so the same file works for local developme
 
 ## Quickstart
 
-A repository that deploys carries the platform’s `.github/workflows/deploy.yml`. External Worker repositories also carry the platform’s pull request caller.
+Organization repositories that deploy carry `.github/workflows/deploy.yml`. External repositories use `.github/workflows/nextnode.yml` for both pull requests and releases.
 
 ### Project repository
 
@@ -156,9 +156,9 @@ A repository that deploys carries the platform’s `.github/workflows/deploy.yml
 1. Confirm the organization prerequisites (rulesets and, for Worker releases, the `NEXTNODE_DEPLOY_*` organization variables and secret) in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
 2. The `Checks` and `Deploy plan` rulesets target every repository of the organization, so a repository needs no enrolment. An organization owner commits its `deploy.yml`, which the push ruleset on `.github/workflows/**` keeps out of everyone else's reach; the merge that brings it to the default branch deploys.
 
-### External Worker repositories
+### External repositories
 
-Use `pnpm setup-external` to validate the checkout and prepare exact GitHub, Tailscale, and Infisical admission. The [external Worker runbook](docs/deployment.md#external-worker-repositories) covers the shared pull request workflows, release admission, and revocation.
+Generate the caller with `pnpm --silent setup-external --print-workflow`. Use `pnpm setup-external <checkout>` to validate committed configuration and print the Tailscale WIF and Infisical OIDC or GitHub Actions secrets setup. See the [external repository runbook](docs/deployment.md#external-repositories).
 
 ## Where to look
 

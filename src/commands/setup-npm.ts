@@ -15,6 +15,7 @@ import {
 import { hasVersion, isRegistered } from '../adapters/npm.ts'
 import { isTerminal, say } from '../adapters/terminal.ts'
 import { NEXTNODE_FILE } from '../domain/declaration.ts'
+import { deployCaller } from '../domain/deploy-caller.ts'
 import { publishesToNpm } from '../domain/deploy-commands.ts'
 import {
 	APPROVAL_HINT,
@@ -25,7 +26,7 @@ import {
 	TERMINAL_REQUIRED,
 } from '../domain/npm-setup.ts'
 import { NPM_SETUP, trustsDeploy } from '../domain/npm-trust.ts'
-import { DEPLOY_WORKFLOW_PATH, NPM_WORKFLOW } from '../domain/platform.ts'
+import { NPM_WORKFLOW } from '../domain/platform.ts'
 import { publishedAs } from '../domain/subject.ts'
 
 import { hasNpmCaller } from './deploy-job.ts'
@@ -125,9 +126,10 @@ export async function setupNpm(argument: string | undefined): Promise<void> {
 			published,
 		}))
 	if (pending.length) {
-		if (!hasNpmCaller(project)) {
+		const [owner = ''] = repository.split('/')
+		if (!hasNpmCaller(project, owner)) {
 			throw new Error(
-				`Add a call to ${NPM_WORKFLOW} in ${DEPLOY_WORKFLOW_PATH} before authorizing packages on npm`,
+				`Add a call to ${NPM_WORKFLOW} in ${deployCaller(owner).path} before authorizing packages on npm`,
 			)
 		}
 		say([`npm session: ${await signedInAs()}`, APPROVAL_HINT])

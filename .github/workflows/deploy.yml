@@ -3,12 +3,12 @@
 # Every decision is made by the program under src/, which each job fetches at this
 # file's own commit and runs with one line.
 #
-# Each repository's own deploy.yml calls it on a push or manual dispatch on its default
+# The canonical repository caller invokes it on a push or manual dispatch on its default
 # branch, and it deploys that branch and nothing else: on any other branch the program
 # asks for no build and no release, and a release started anyway refuses. Pushes deploy
 # auto environments only; gated environments deploy via workflow_dispatch on main.
-# Deploy plan keeps every repository's deploy.yml to the caller the program writes, and
-# the vault and Tailscale admit only this file at main in one of its GitHub environments.
+# Deploy plan validates the canonical caller. The vault and Tailscale admit OIDC runs
+# through this file at main in a protected GitHub environment.
 # The jobs are split by what they hold. Discover and Build read and run the project and
 # hold a token that only reads. Release holds what can deploy, and neither checks out,
 # installs nor runs anything of the project.
@@ -18,6 +18,20 @@ on:
     workflow_call:
         secrets:
             NEXTNODE_DEPLOY_INFISICAL_URL:
+                required: false
+            CLOUDFLARE_API_TOKEN:
+                required: false
+            CLOUDFLARE_ACCOUNT_ID:
+                required: false
+            PULUMI_CONFIG_PASSPHRASE:
+                required: false
+            HETZNER_API_TOKEN:
+                required: false
+            TS_OAUTH_CLIENT_ID:
+                required: false
+            TS_OAUTH_SECRET:
+                required: false
+            NEXTNODE_APP_SECRETS:
                 required: false
 
 permissions:
@@ -147,12 +161,21 @@ jobs:
                   GITHUB_TOKEN: ${{ github.token }}
                   DEPLOYABLE: ${{ toJSON(matrix) }}
                   RELEASE_ENVIRONMENT: dev
+                  NEXTNODE_USES_VAULT: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL != '' }}
               run: node "$PROGRAM/src/cli.ts" deploy-verify
-            - if: steps.verify.outputs.vault == 'true'
+            - if: steps.verify.outputs.credentials == 'vault'
               uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
               with:
                   oauth-client-id: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_DEV_CLIENT_ID }}
                   audience: api.tailscale.com/${{ vars.NEXTNODE_DEPLOY_TAILSCALE_DEV_CLIENT_ID }}
+                  tags: tag:ci-dev
+                  use-cache: 'false'
+                  version: 1.106.4
+            - if: steps.verify.outputs.hetzner_tailnet == 'true'
+              uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+              with:
+                  oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+                  oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
                   tags: tag:ci-dev
                   use-cache: 'false'
                   version: 1.106.4
@@ -166,6 +189,13 @@ jobs:
                   NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID }}
                   NEXTNODE_APP_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_APP_INFISICAL_IDENTITY_ID }}
                   NEXTNODE_APP_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_APP_INFISICAL_PROJECT_ID }}
+                  CLOUDFLARE_API_TOKEN: ${{ steps.verify.outputs.credentials == 'github' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+                  CLOUDFLARE_ACCOUNT_ID: ${{ steps.verify.outputs.credentials == 'github' && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
+                  PULUMI_CONFIG_PASSPHRASE: ${{ steps.verify.outputs.credentials == 'github' && secrets.PULUMI_CONFIG_PASSPHRASE || '' }}
+                  HETZNER_API_TOKEN: ${{ steps.verify.outputs.credentials == 'github' && secrets.HETZNER_API_TOKEN || '' }}
+                  TS_OAUTH_CLIENT_ID: ${{ steps.verify.outputs.credentials == 'github' && secrets.TS_OAUTH_CLIENT_ID || '' }}
+                  TS_OAUTH_SECRET: ${{ steps.verify.outputs.credentials == 'github' && secrets.TS_OAUTH_SECRET || '' }}
+                  NEXTNODE_APP_SECRETS: ${{ steps.verify.outputs.credentials == 'github' && secrets.NEXTNODE_APP_SECRETS || '' }}
               run: node "$PROGRAM/src/cli.ts" deploy-release
 
     release-staging:
@@ -204,12 +234,21 @@ jobs:
                   GITHUB_TOKEN: ${{ github.token }}
                   DEPLOYABLE: ${{ toJSON(matrix) }}
                   RELEASE_ENVIRONMENT: staging
+                  NEXTNODE_USES_VAULT: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL != '' }}
               run: node "$PROGRAM/src/cli.ts" deploy-verify
-            - if: steps.verify.outputs.vault == 'true'
+            - if: steps.verify.outputs.credentials == 'vault'
               uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
               with:
                   oauth-client-id: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_STAGING_CLIENT_ID }}
                   audience: api.tailscale.com/${{ vars.NEXTNODE_DEPLOY_TAILSCALE_STAGING_CLIENT_ID }}
+                  tags: tag:ci-staging
+                  use-cache: 'false'
+                  version: 1.106.4
+            - if: steps.verify.outputs.hetzner_tailnet == 'true'
+              uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+              with:
+                  oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+                  oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
                   tags: tag:ci-staging
                   use-cache: 'false'
                   version: 1.106.4
@@ -223,6 +262,13 @@ jobs:
                   NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID }}
                   NEXTNODE_APP_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_APP_INFISICAL_IDENTITY_ID }}
                   NEXTNODE_APP_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_APP_INFISICAL_PROJECT_ID }}
+                  CLOUDFLARE_API_TOKEN: ${{ steps.verify.outputs.credentials == 'github' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+                  CLOUDFLARE_ACCOUNT_ID: ${{ steps.verify.outputs.credentials == 'github' && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
+                  PULUMI_CONFIG_PASSPHRASE: ${{ steps.verify.outputs.credentials == 'github' && secrets.PULUMI_CONFIG_PASSPHRASE || '' }}
+                  HETZNER_API_TOKEN: ${{ steps.verify.outputs.credentials == 'github' && secrets.HETZNER_API_TOKEN || '' }}
+                  TS_OAUTH_CLIENT_ID: ${{ steps.verify.outputs.credentials == 'github' && secrets.TS_OAUTH_CLIENT_ID || '' }}
+                  TS_OAUTH_SECRET: ${{ steps.verify.outputs.credentials == 'github' && secrets.TS_OAUTH_SECRET || '' }}
+                  NEXTNODE_APP_SECRETS: ${{ steps.verify.outputs.credentials == 'github' && secrets.NEXTNODE_APP_SECRETS || '' }}
               run: node "$PROGRAM/src/cli.ts" deploy-release
 
     release-production:
@@ -261,12 +307,21 @@ jobs:
                   GITHUB_TOKEN: ${{ github.token }}
                   DEPLOYABLE: ${{ toJSON(matrix) }}
                   RELEASE_ENVIRONMENT: production
+                  NEXTNODE_USES_VAULT: ${{ secrets.NEXTNODE_DEPLOY_INFISICAL_URL != '' }}
               run: node "$PROGRAM/src/cli.ts" deploy-verify
-            - if: steps.verify.outputs.vault == 'true'
+            - if: steps.verify.outputs.credentials == 'vault'
               uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
               with:
                   oauth-client-id: ${{ vars.NEXTNODE_DEPLOY_TAILSCALE_PROD_CLIENT_ID }}
                   audience: api.tailscale.com/${{ vars.NEXTNODE_DEPLOY_TAILSCALE_PROD_CLIENT_ID }}
+                  tags: tag:ci-prod
+                  use-cache: 'false'
+                  version: 1.106.4
+            - if: steps.verify.outputs.hetzner_tailnet == 'true'
+              uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+              with:
+                  oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+                  oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
                   tags: tag:ci-prod
                   use-cache: 'false'
                   version: 1.106.4
@@ -280,4 +335,11 @@ jobs:
                   NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID }}
                   NEXTNODE_APP_INFISICAL_IDENTITY_ID: ${{ vars.NEXTNODE_APP_INFISICAL_IDENTITY_ID }}
                   NEXTNODE_APP_INFISICAL_PROJECT_ID: ${{ vars.NEXTNODE_APP_INFISICAL_PROJECT_ID }}
+                  CLOUDFLARE_API_TOKEN: ${{ steps.verify.outputs.credentials == 'github' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+                  CLOUDFLARE_ACCOUNT_ID: ${{ steps.verify.outputs.credentials == 'github' && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
+                  PULUMI_CONFIG_PASSPHRASE: ${{ steps.verify.outputs.credentials == 'github' && secrets.PULUMI_CONFIG_PASSPHRASE || '' }}
+                  HETZNER_API_TOKEN: ${{ steps.verify.outputs.credentials == 'github' && secrets.HETZNER_API_TOKEN || '' }}
+                  TS_OAUTH_CLIENT_ID: ${{ steps.verify.outputs.credentials == 'github' && secrets.TS_OAUTH_CLIENT_ID || '' }}
+                  TS_OAUTH_SECRET: ${{ steps.verify.outputs.credentials == 'github' && secrets.TS_OAUTH_SECRET || '' }}
+                  NEXTNODE_APP_SECRETS: ${{ steps.verify.outputs.credentials == 'github' && secrets.NEXTNODE_APP_SECRETS || '' }}
               run: node "$PROGRAM/src/cli.ts" deploy-release
