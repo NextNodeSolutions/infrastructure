@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { decoder } from '../domain/decode.ts'
 import { ENVIRONMENT_SPECS, PRODUCTION } from '../domain/environment.ts'
 import {
@@ -72,8 +74,7 @@ async function sendLogin(
 	)
 }
 
-// The vault admits a run by the claims of its token, never by a stored secret: the Deploy
-// workflow of this repository, called on a push to main of an organization repository.
+// The vault admits only the trusted Deploy workflow through GitHub OIDC claims.
 async function login(
 	vault: VaultConfig,
 	runIdentityToken: string,
@@ -81,7 +82,7 @@ async function login(
 	const reply = await sendLogin(vault, runIdentityToken)
 	if (!isSuccess(reply)) {
 		throw new Error(
-			`The vault admitted no login from this run (HTTP ${reply.status}): ${messageOf(reply)}. It admits the Deploy workflow on a push to main and nothing else`,
+			`The vault admitted no login from this run (HTTP ${reply.status}): ${messageOf(reply)}. Check the repository, workflow, branch, environment and event admission`,
 		)
 	}
 	const token = decode.string(fieldsOf(reply, 'The vault'), 'accessToken')
@@ -119,9 +120,20 @@ async function openVault(
 	options?: { readonly audience?: string; readonly environment?: string },
 ): Promise<{ readonly vault: VaultConfig; readonly token: string }> {
 	const config = decodeVaultConfig(raw)
+	if (
+		raw.external &&
+		vaultHostnameDigest(config.hostname) !== raw.external.hostnameSha256
+	) {
+		throw new Error(
+			`${VAULT_VARIABLES.url} does not match the platform-approved external vault hostname`,
+		)
+	}
 	const vault = {
 		...config,
-		audience: options?.audience ?? config.audience,
+		audience:
+			options?.audience ??
+			raw.external?.audiences.platform ??
+			config.audience,
 		environment: options?.environment ?? config.environment,
 	}
 	maskSecret(vault.hostname)
@@ -132,6 +144,10 @@ async function openVault(
 		await identityToken(identity, vault.audience),
 	)
 	return { vault, token }
+}
+
+export function vaultHostnameDigest(hostname: string): string {
+	return createHash('sha256').update(hostname).digest('hex')
 }
 
 export async function cloudflareCredentials(
@@ -225,9 +241,9 @@ export async function appSecrets(
 		)
 	const { vault, token } = await openVault(
 		identity,
-		{ url: platform.url, project, identity: appIdentity },
+		{ ...platform, project, identity: appIdentity },
 		{
-			audience: APP_VAULT_AUDIENCE,
+			audience: platform.external?.audiences.app ?? APP_VAULT_AUDIENCE,
 			environment: ENVIRONMENT_SPECS[environment].vaultEnvironment,
 		},
 	)

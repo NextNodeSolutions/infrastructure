@@ -1,7 +1,9 @@
 import { DISPATCH_ENVIRONMENTS } from './environment.ts'
 import {
+	CHECKS_WORKFLOW,
 	DEPLOY_BRANCH,
 	NPM_WORKFLOW,
+	PLAN_WORKFLOW,
 	RELEASE_CALLER_JOB,
 	RELEASE_WORKFLOW,
 } from './platform.ts'
@@ -60,3 +62,31 @@ export function callerState(content: string | undefined): CallerState {
 	if (!content) return 'missing'
 	return content === DEPLOY_CALLER ? 'in place' : 'changed'
 }
+
+export const PR_WORKFLOW_PATH = '.github/workflows/nextnode-pr.yml'
+export const PR_CALLER = [
+	'# Pull request checks and deployment planning run in the NextNode platform.',
+	'name: NextNode PR',
+	'',
+	'on:',
+	'    pull_request:',
+	`        branches: [${DEPLOY_BRANCH}]`,
+	'        types: [opened, synchronize, reopened, ready_for_review]',
+	'',
+	'permissions:',
+	'    contents: read',
+	'',
+	'jobs:',
+	'    checks:',
+	'        permissions:',
+	'            contents: read',
+	'            pull-requests: read',
+	`        uses: ${CHECKS_WORKFLOW}`,
+	'    deploy-plan:',
+	'        permissions:',
+	'            actions: read',
+	'            contents: read',
+	'            deployments: read',
+	`        uses: ${PLAN_WORKFLOW}`,
+	'',
+].join('\n')

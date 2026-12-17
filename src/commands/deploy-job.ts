@@ -11,7 +11,7 @@ import { branchTip } from '../adapters/github-api.ts'
 import { writeSummary } from '../adapters/github.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
-import { publishesToNpm } from '../domain/deploy-commands.ts'
+import { needsVault, publishesToNpm } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderFailure } from '../domain/deploy-summary.ts'
 import { decodeDeployEntry } from '../domain/deployable.ts'
@@ -26,12 +26,12 @@ import {
 	RELEASE_ENVIRONMENT_VARIABLE,
 } from '../domain/platform.ts'
 
+import { verifyExternalRelease } from './external-release.ts'
 import { committedSubject } from './release-subject.ts'
 
 import type { GitHub } from '../adapters/github-api.ts'
 import type { RunIdentity } from '../adapters/run-identity.ts'
 import type { RawAppVault } from '../adapters/vault.ts'
-import type { Declaration } from '../domain/declaration.ts'
 import type { InstallProfile } from '../domain/deploy-commands.ts'
 import type { DeployEntry } from '../domain/deployable.ts'
 import type { DeployEvent } from '../domain/occasion.ts'
@@ -61,6 +61,7 @@ export type PreparedRelease = {
 	readonly target: DeployTarget
 	readonly subject: Subject
 	readonly artifact: string
+	readonly external: RawVaultConfig['external']
 	readonly refuseStaleRelease: () => Promise<void>
 }
 
@@ -108,7 +109,7 @@ export async function prepareRelease(
 	api: GitHub,
 	event: DeployEvent,
 	workspace: string,
-	profileFor: (kind: Declaration['kind']) => InstallProfile,
+	profileFor: (kind: Subject['declaration']['kind']) => InstallProfile,
 ): Promise<PreparedRelease> {
 	refuseUnlessDeploying(event)
 	const requested = requestedDeployable()
@@ -132,7 +133,10 @@ export async function prepareRelease(
 	await installDependencies(root, profileFor(requested.kind))
 	const subject = await committedSubject(api, event, requested)
 	refuseUnlessGatePermits(event, subject.deployable)
+	const external = needsVault(subject.declaration.kind)
+		? await verifyExternalRelease(root, api, event, subject)
+		: undefined
 	const artifact = artifactDirectory(workspace)
 	refuseAnythingButFiles(artifact)
-	return { root, target, subject, artifact, refuseStaleRelease }
+	return { root, target, subject, artifact, external, refuseStaleRelease }
 }

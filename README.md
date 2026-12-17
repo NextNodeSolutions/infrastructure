@@ -143,18 +143,22 @@ Worker keys follow Wrangler's schema, so the same file works for local developme
 
 ## Quickstart
 
-A project repository keeps no `.github/workflows/` file of its own: a repository that deploys carries the platform's `.github/workflows/deploy.yml` alone.
+A repository that deploys carries the platform’s `.github/workflows/deploy.yml`. External Worker repositories also carry the platform’s pull request caller.
 
 ### Project repository
 
 1. Declare the checks in the root `package.json` or `nextnode-checks.json`, as described above.
-2. To deploy, add `nextnode.toml` at the repository root (single package) or beside each deployable workspace package's `package.json`, and `.github/workflows/deploy.yml` with the exact text the `Deploy plan` summary shows. Production is the only CI environment. See [docs/nextnode-toml.md](docs/nextnode-toml.md) and [docs/deployment.md](docs/deployment.md#per-repository).
+2. To deploy, add `nextnode.toml` at the repository root (single package) or beside each deployable workspace package's `package.json`, and `.github/workflows/deploy.yml` with the exact text the `Deploy plan` summary shows. See [docs/nextnode-toml.md](docs/nextnode-toml.md) and [docs/deployment.md](docs/deployment.md#per-repository).
 3. For npm packages, set the package `repository` field and run `pnpm setup-npm <path-to-project-checkout>` from a checkout of this repository with dependencies installed before the first publishing merge. See [docs/deployment.md](docs/deployment.md#setting-up-npm).
 
 ### Organization
 
 1. Confirm the organization prerequisites (rulesets and, for Worker releases, the `NEXTNODE_DEPLOY_*` organization variables and secret) in [docs/deployment.md](docs/deployment.md#setting-up-a-repository).
 2. The `Checks` and `Deploy plan` rulesets target every repository of the organization, so a repository needs no enrolment. An organization owner commits its `deploy.yml`, which the push ruleset on `.github/workflows/**` keeps out of everyone else's reach; the merge that brings it to the default branch deploys.
+
+### External Worker repositories
+
+Use `pnpm setup-external` to validate the checkout and prepare exact GitHub, Tailscale, and Infisical admission. The [external Worker runbook](docs/deployment.md#external-worker-repositories) covers the shared pull request workflows, release admission, and revocation.
 
 ## Where to look
 

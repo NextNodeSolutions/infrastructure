@@ -33,12 +33,13 @@ export async function deployRelease(): Promise<void> {
 	const event = readWorkflowEvent(isNpmWorkflow())
 	const api = takeGitHub(event)
 	const identity = takeRunIdentity()
-	const vault = takeVaultConfig()
+	const rawVault = takeVaultConfig()
 	const appVault = takeAppVaultConfig()
-	const { root, target, subject, artifact, refuseStaleRelease } =
+	const { root, target, subject, artifact, external, refuseStaleRelease } =
 		await prepareRelease(api, event, workspace, kind =>
 			installProfileOf(kind, 'release'),
 		)
+	const vault = external ? { ...rawVault, external } : rawVault
 	const context = { api, event, root, artifact, identity, vault, appVault }
 	const { deployable, declaration } = subject
 	const isProduction =

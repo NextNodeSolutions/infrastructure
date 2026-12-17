@@ -15,3 +15,11 @@ export function executorFor(shape: RepositoryShape): Executor {
 	if (!shape.hasWorkspaceFile) return 'single'
 	return shape.hasTurboFile ? 'turbo' : 'pnpm'
 }
+
+// pnpm 10 and later let a single package keep a pnpm-workspace.yaml for settings alone
+// (allowBuilds, minimumReleaseAge). Only a top-level `packages` key makes it a workspace.
+const PACKAGES_KEY = /^["']?packages["']?[ \t]*:/mu
+
+export function declaresWorkspacePackages(workspaceFile: string): boolean {
+	return PACKAGES_KEY.test(workspaceFile)
+}

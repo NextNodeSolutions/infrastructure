@@ -8,7 +8,11 @@ import { takeGitHub } from '../adapters/github-api.ts'
 import { annotateWarning, writeSummary } from '../adapters/github.ts'
 import { isRegistered } from '../adapters/npm.ts'
 import { programRoot } from '../adapters/relocation.ts'
-import { callerState } from '../domain/deploy-caller.ts'
+import {
+	callerState,
+	PR_CALLER,
+	PR_WORKFLOW_PATH,
+} from '../domain/deploy-caller.ts'
 import { publishesToNpm } from '../domain/deploy-commands.ts'
 import {
 	callerRefusal,
@@ -18,12 +22,14 @@ import {
 	renderLinksByEnvironment,
 	renderProposal,
 } from '../domain/deploy-summary.ts'
+import { isExternalOwner } from '../domain/external-repository.ts'
 import { renderNpmSetup } from '../domain/npm-setup.ts'
 import { proposes } from '../domain/occasion.ts'
 import { DEPLOY_WORKFLOW_PATH } from '../domain/platform.ts'
 import { refusal } from '../domain/refusal.ts'
 
 import { survey } from './deploy-survey.ts'
+import { externalPlanRows } from './external-release.ts'
 
 import type { PlanRow } from '../domain/deploy-summary.ts'
 import type { NpmSetupRow } from '../domain/npm-setup.ts'
@@ -64,11 +70,26 @@ export async function deployPlan(): Promise<void> {
 	const event = readPullRequestEvent()
 	const api = takeGitHub(event)
 	if (!proposes(event)) return writeSummary(NOT_A_PROPOSAL)
+	if (
+		isExternalOwner(event.owner) &&
+		readOptionalFile(join(project, PR_WORKFLOW_PATH)) !== PR_CALLER
+	) {
+		throw refusal(
+			PR_WORKFLOW_PATH,
+			'use the canonical pull request caller from pnpm setup-external --print-pr',
+		)
+	}
 	const surveyed = await survey(project, event, api)
 	if (!surveyed) return writeSummary(NOTHING_DECLARED)
 	refuseUnlessCaller(project)
 	const repository = `${event.owner}/${event.repository}`
-	const npmPackages = await npmSetupRows(surveyed.rows)
+	const rows = externalPlanRows(
+		programRoot(),
+		event,
+		surveyed.rows,
+		surveyed.subjects,
+	)
+	const npmPackages = await npmSetupRows(rows)
 	for (const { name, registry } of npmPackages) {
 		if (registry === 'not visible') {
 			annotateWarning(
@@ -78,7 +99,7 @@ export async function deployPlan(): Promise<void> {
 	}
 	const plan = renderProposal({
 		commit: event.headSha,
-		rows: surveyed.rows,
+		rows,
 		programRevision: await revisionAt(programRoot()),
 	})
 	const setup = renderNpmSetup(repository, npmPackages)

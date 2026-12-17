@@ -107,3 +107,14 @@ export async function hasChangesIn(
 	)
 	return names.trim() !== ''
 }
+
+export async function filesAt(
+	base: string,
+	cwd: string,
+): Promise<readonly string[]> {
+	const listed = await capture(
+		{ program: 'git', args: ['ls-tree', '-r', '-z', '--name-only', base] },
+		cwd,
+	)
+	return listed.split('\0').filter(Boolean)
+}

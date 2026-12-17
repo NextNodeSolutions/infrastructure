@@ -36,7 +36,11 @@ import type {
 	CloudflareCredentials,
 	PlatformCredentials,
 } from '../domain/platform.ts'
-import type { Provisioned, ResourcePlan } from '../domain/resources.ts'
+import type {
+	Provisioned,
+	ResourcePlan,
+	RetainedStores,
+} from '../domain/resources.ts'
 import type { Subject } from '../domain/subject.ts'
 import type { Release } from '../domain/wrangler-config.ts'
 import type { ReleaseContext } from './deploy-job.ts'
@@ -141,7 +145,8 @@ export async function releaseWorker(
 	context: ReleaseContext,
 ): Promise<Released> {
 	const { deployable, resources: plan } = subject
-	const { repository, repositoryId, headSha } = context.event
+	const { owner, repository, repositoryId, headSha } = context.event
+	const isExternal = Boolean(context.vault.external)
 	const fetched = await readWorkerCredentials(plan, context)
 	const account = accountOf(fetched.credentials)
 	const secrets = await appSecrets(
@@ -149,14 +154,16 @@ export async function releaseWorker(
 		declaration.secrets,
 		deployable.environment,
 	)
-	const { tags, backend, isFirstHostnameAttachment } = await claimWorker(
-		account,
-		{ repository, repositoryId, deployable, declaration, plan },
-	)
+	const { tags, backend, isFirstHostnameAttachment, retained } =
+		await claimWorker(
+			account,
+			{ repository, repositoryId, deployable, declaration, plan },
+			isExternal ? owner : undefined,
+		)
 	const provisioned = await provision(
 		{ project: repository, stack: deployable.name, backend },
 		plan,
-		{ fetched, account },
+		{ fetched, account, retained },
 	)
 	const release: Release = {
 		name: deployable.name,
@@ -185,20 +192,21 @@ export async function releaseWorker(
 type Platform = {
 	readonly fetched: WorkerCredentials
 	readonly account: Account
+	readonly retained: RetainedStores | undefined
 }
 
 // One Pulumi project per repository, one stack per deployable.
 async function provision(
 	stack: Stack,
 	plan: ResourcePlan,
-	{ fetched, account }: Platform,
+	{ fetched, account, retained }: Platform,
 ): Promise<Provisioned> {
 	if (fetched.kind !== 'provisioning') return NOTHING_PROVISIONED
 	return inGroup('Provision the databases and buckets', async () =>
 		converge({
 			...stack,
 			plan,
-			retained: await retainedStores(account, plan),
+			retained: retained ?? (await retainedStores(account, plan)),
 			credentials: fetched.credentials,
 			workDirectory: scratchDirectory('pulumi'),
 		}),

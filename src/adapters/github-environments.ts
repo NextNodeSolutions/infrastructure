@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { decoder } from '../domain/decode.ts'
-import { DEPLOY_BRANCH } from '../domain/platform.ts'
+import { DEPLOY_BRANCH, VAULT_VARIABLES } from '../domain/platform.ts'
 
 import { capture, withInput } from './processes.ts'
 
@@ -35,7 +35,16 @@ async function putEnvironment(cwd: string, endpoint: string): Promise<void> {
 	await withInput(
 		{
 			program: 'gh',
-			args: ['api', '--method', 'PUT', endpoint, '--input', '-'],
+			args: [
+				'api',
+				'--hostname',
+				'github.com',
+				'--method',
+				'PUT',
+				endpoint,
+				'--input',
+				'-',
+			],
 		},
 		{ cwd, input: [payload], timeoutMs: GH_TIMEOUT_MS },
 	)
@@ -47,7 +56,10 @@ async function ensureMainBranchPolicy(
 ): Promise<void> {
 	const policiesEndpoint = `${endpoint}/deployment-branch-policies`
 	const policiesRaw = await capture(
-		{ program: 'gh', args: ['api', policiesEndpoint] },
+		{
+			program: 'gh',
+			args: ['api', '--hostname', 'github.com', policiesEndpoint],
+		},
 		cwd,
 	)
 	const policiesParsed: unknown = JSON.parse(policiesRaw)
@@ -62,7 +74,16 @@ async function ensureMainBranchPolicy(
 	await withInput(
 		{
 			program: 'gh',
-			args: ['api', '--method', 'POST', policiesEndpoint, '--input', '-'],
+			args: [
+				'api',
+				'--hostname',
+				'github.com',
+				'--method',
+				'POST',
+				policiesEndpoint,
+				'--input',
+				'-',
+			],
 		},
 		{
 			cwd,
@@ -80,5 +101,91 @@ export function configureGitHubEnvironment(
 	return inEmptyDirectory(async cwd => {
 		await putEnvironment(cwd, endpoint)
 		await ensureMainBranchPolicy(cwd, endpoint)
+	})
+}
+
+export function verifyMainOnlyEnvironment(
+	repository: string,
+	environment: GitHubEnvironment,
+): Promise<void> {
+	return inEmptyDirectory(async cwd => {
+		const endpoint = `/repos/${repository}/environments/${encodeURIComponent(environment)}`
+		const env = await githubFields(cwd, endpoint)
+		const branchPolicy = decode.record(
+			env.deployment_branch_policy,
+			'deployment_branch_policy',
+		)
+		const listing = await githubFields(
+			cwd,
+			`${endpoint}/deployment-branch-policies?per_page=100`,
+		)
+		const policies = decode.records(listing, 'branch_policies')
+		const [policy] = policies
+		if (
+			branchPolicy.protected_branches !== false ||
+			branchPolicy.custom_branch_policies !== true ||
+			listing.total_count !== 1 ||
+			policies.length !== 1 ||
+			policy?.name !== DEPLOY_BRANCH ||
+			policy.type !== 'branch'
+		)
+			throw new Error(
+				`${repository} ${environment}: use only the ${DEPLOY_BRANCH} branch policy and remove every other branch or tag policy`,
+			)
+	})
+}
+
+async function githubFields(
+	cwd: string,
+	endpoint: string,
+): Promise<Record<string, unknown>> {
+	const raw = await capture(
+		{ program: 'gh', args: ['api', '--hostname', 'github.com', endpoint] },
+		cwd,
+	)
+	const parsed: unknown = JSON.parse(raw)
+	return decode.record(parsed, endpoint)
+}
+
+export function readGitHubRepository(repository: string): Promise<{
+	readonly name: string
+	readonly id: string
+	readonly ownerId: string
+	readonly defaultBranch: string
+}> {
+	return inEmptyDirectory(async cwd => {
+		const entry = await githubFields(cwd, `/repos/${repository}`)
+		const owner = decode.record(entry.owner, 'owner')
+		return {
+			name: decode.string(entry, 'full_name'),
+			id: String(decode.number(entry, 'id')),
+			ownerId: String(decode.number(owner, 'id')),
+			defaultBranch: decode.string(entry, 'default_branch'),
+		}
+	})
+}
+
+export function verifyActionsSettings(
+	repository: string,
+	names: readonly string[],
+	environment?: GitHubEnvironment,
+): Promise<void> {
+	return inEmptyDirectory(async cwd => {
+		const root = `/repos/${repository}`
+		const variables = environment
+			? `${root}/environments/${environment}/variables`
+			: `${root}/actions/variables`
+		await Promise.all(
+			names.map(async name => {
+				const variable = await githubFields(cwd, `${variables}/${name}`)
+				if (!decode.string(variable, 'value').trim())
+					throw new Error(`${repository}: ${name} has no value`)
+			}),
+		)
+		if (environment) return
+		await githubFields(
+			cwd,
+			`${root}/actions/secrets/${VAULT_VARIABLES.url}`,
+		)
 	})
 }
