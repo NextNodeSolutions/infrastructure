@@ -10,16 +10,12 @@ import { inGroup } from '../adapters/github.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
 import { converge } from '../adapters/pulumi.ts'
 import {
-	appSecrets,
-	cloudflareCredentials,
-	provisioningCredentials,
-} from '../adapters/vault.ts'
-import {
 	prepareWrangler,
 	readUpload,
 	withWranglerSecrets,
 } from '../adapters/wrangler.ts'
 import { applyMigrations, upload } from '../domain/deploy-commands.ts'
+import { isExternalOwner } from '../domain/platform.ts'
 import { hasResources, NOTHING_PROVISIONED } from '../domain/resources.ts'
 import { migratedDatabases, releaseConfig } from '../domain/wrangler-config.ts'
 
@@ -71,18 +67,12 @@ async function readWorkerCredentials(
 	if (!hasResources(plan)) {
 		return {
 			kind: 'cloudflare',
-			credentials: await cloudflareCredentials(
-				context.identity,
-				context.vault,
-			),
+			credentials: await context.credentials.cloudflare(),
 		}
 	}
 	return {
 		kind: 'provisioning',
-		credentials: await provisioningCredentials(
-			context.identity,
-			context.vault,
-		),
+		credentials: await context.credentials.provisioning(),
 	}
 }
 
@@ -146,11 +136,10 @@ export async function releaseWorker(
 ): Promise<Released> {
 	const { deployable, resources: plan } = subject
 	const { owner, repository, repositoryId, headSha } = context.event
-	const isExternal = Boolean(context.vault.external)
+	const isExternal = isExternalOwner(owner)
 	const fetched = await readWorkerCredentials(plan, context)
 	const account = accountOf(fetched.credentials)
-	const secrets = await appSecrets(
-		context,
+	const secrets = await context.credentials.application(
 		declaration.secrets,
 		deployable.environment,
 	)

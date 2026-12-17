@@ -312,17 +312,25 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			release_staging: '[]',
 			release_production: '[]',
 		})
-		expect(verifyOutputs('/tmp/prog', 'worker')).toEqual({
+		expect(verifyOutputs('/tmp/prog', 'vault', false)).toEqual({
 			program: '/tmp/prog',
-			vault: 'true',
+			credentials: 'vault',
+			hetzner_tailnet: 'false',
 		})
-		expect(verifyOutputs('/tmp/prog', 'hetzner')).toEqual({
+		expect(verifyOutputs('/tmp/prog', 'vault', true)).toEqual({
 			program: '/tmp/prog',
-			vault: 'true',
+			credentials: 'vault',
+			hetzner_tailnet: 'false',
 		})
-		expect(verifyOutputs('/tmp/prog', 'package')).toEqual({
+		expect(verifyOutputs('/tmp/prog', 'github', true)).toEqual({
 			program: '/tmp/prog',
-			vault: '',
+			credentials: 'github',
+			hetzner_tailnet: 'true',
+		})
+		expect(verifyOutputs('/tmp/prog', 'npm', false)).toEqual({
+			program: '/tmp/prog',
+			credentials: 'npm',
+			hetzner_tailnet: 'false',
 		})
 
 		const out = deployOutputs({

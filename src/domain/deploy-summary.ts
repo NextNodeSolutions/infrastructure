@@ -90,14 +90,16 @@ export function callerRefusal(state: Exclude<CallerState, 'in place'>): string {
 // What a repository that declares a deployable writes in its deploy.yml, byte for byte.
 export function renderCallerFix(
 	state: Exclude<CallerState, 'in place'>,
+	path = DEPLOY_WORKFLOW_PATH,
+	content = DEPLOY_CALLER,
 ): string {
 	return [
-		`### \`${DEPLOY_WORKFLOW_PATH}\` ${CALLER_PROBLEMS[state]}`,
+		`### \`${path}\` ${CALLER_PROBLEMS[state]}`,
 		'',
 		`A push to the default branch deploys through this file, and Deploy plan refuses any other content. Write it exactly as below; the standards' formatter keeps it as it is.`,
 		'',
 		'```yaml',
-		DEPLOY_CALLER.trimEnd(),
+		content.trimEnd(),
 		'```',
 		'',
 	].join('\n')

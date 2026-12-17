@@ -1,5 +1,5 @@
 import { decoder } from './decode.ts'
-import { DEPLOY_WORKFLOW_FILE } from './platform.ts'
+import { callerFile } from './platform.ts'
 
 import type { Fields } from './decode.ts'
 
@@ -66,7 +66,7 @@ export function trustsDeploy(
 	return (
 		publisher.provider === GITHUB_PROVIDER &&
 		publisher.repository === repository &&
-		publisher.file === DEPLOY_WORKFLOW_FILE &&
+		publisher.file === callerFile(repository.split('/')[0] ?? '') &&
 		!publisher.environment &&
 		(publisher.permissions?.includes(PUBLISH_PERMISSION) ?? true)
 	)
@@ -81,5 +81,5 @@ export function untrustedPackage(
 	status: number,
 	detail: string,
 ): string {
-	return `npm rejected the publishing identity for ${name} (HTTP ${status}: ${detail}). Check that the run was called from this repository's ${DEPLOY_WORKFLOW_FILE} and that npm grants it direct publishing. Set up missing trust once with ${setupInstruction('<checkout of this repository at this commit>')}`
+	return `npm rejected the publishing identity for ${name} (HTTP ${status}: ${detail}). Check that the run was called from this repository's canonical NextNode workflow and that npm grants it direct publishing. Set up missing trust once with ${setupInstruction('<checkout of this repository at this commit>')}`
 }

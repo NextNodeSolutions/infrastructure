@@ -7,12 +7,15 @@ import { inGroup } from '../adapters/github.ts'
 import { connectVps, deployToVps } from '../adapters/hetzner-ssh.ts'
 import { provisionVps } from '../adapters/hetzner.ts'
 import { provisionApp } from '../adapters/pulumi-hetzner-app.ts'
-import { appSecrets, hetznerCredentials } from '../adapters/vault.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { VPS_PROGRAM } from '../domain/hetzner-platform.ts'
 import { causeOf } from '../domain/refusal.ts'
 
-import { assignedTarget, refuseUnexpectedImages } from './hetzner-job.ts'
+import {
+	assignedTarget,
+	committedAssignments,
+	refuseUnexpectedImages,
+} from './hetzner-job.ts'
 import { claimHetznerResources } from './release-hetzner-claims.ts'
 import { prepareImages } from './release-hetzner-images.ts'
 import { hetznerRuntime } from './release-hetzner-runtime.ts'
@@ -23,6 +26,7 @@ import type {
 } from '../adapters/pulumi-hetzner-app.ts'
 import type { Fact, Released } from '../domain/deploy-summary.ts'
 import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
+import type { HetznerCredentials } from '../domain/platform.ts'
 import type { HetznerSubject } from '../domain/subject.ts'
 import type { ReleaseContext } from './deploy-job.ts'
 
@@ -35,7 +39,7 @@ async function openDestination(
 	context: HetznerContext,
 	assignment: VpsAssignment,
 	configuration: Pick<AppProvision, 'backend'> & {
-		readonly credentials: Awaited<ReturnType<typeof hetznerCredentials>>
+		readonly credentials: HetznerCredentials
 	},
 ): Promise<{
 	readonly vps: Awaited<ReturnType<typeof provisionVps>>
@@ -97,26 +101,25 @@ async function prepareHetzner(
 	subject: HetznerSubject,
 	context: HetznerContext,
 ): Promise<Prepared> {
-	const { root, event, artifact, identity, vault } = context
+	const { root, event, artifact } = context
 	const { declaration, deployable } = subject
 	const assignment = assignedTarget(
-		root,
-		event.repositoryId,
+		await committedAssignments(root, context.api, event),
+		event,
 		subject.deployable,
 		declaration,
 	)
 	refuseUnexpectedImages(artifact, declaration)
-	const credentials = await hetznerCredentials(identity, vault)
+	const credentials = await context.credentials.hetzner()
+	const external = await context.credentials.application(
+		declaration.services.flatMap(service => service.secrets),
+		deployable.environment,
+	)
 	const claims = await claimHetznerResources(
 		accountOf(credentials),
 		subject,
 		event.repositoryId,
 		assignment,
-	)
-	const external = await appSecrets(
-		context,
-		declaration.services.flatMap(service => service.secrets),
-		deployable.environment,
 	)
 	const server = await openDestination(context, assignment, {
 		backend: claims.backend,

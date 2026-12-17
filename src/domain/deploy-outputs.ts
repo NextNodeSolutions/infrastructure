@@ -1,6 +1,3 @@
-import { needsVault } from './deploy-commands.ts'
-
-import type { Declaration } from './declaration.ts'
 import type { Deployable, DeployEntry } from './deployable.ts'
 import type { DeployEnvironment } from './environment.ts'
 import type { Executor } from './executor.ts'
@@ -14,9 +11,12 @@ export type DeployOutputs = {
 	readonly release_production: string
 }
 
-export type VerifyOutputs = {
+type CredentialMode = 'vault' | 'github' | 'npm'
+
+type VerifyOutputs = {
 	readonly program: string
-	readonly vault: string
+	readonly credentials: CredentialMode
+	readonly hetzner_tailnet: string
 }
 
 export type Deploying = {
@@ -35,13 +35,16 @@ export const NOTHING_TO_DEPLOY: DeployOutputs = {
 	release_production: '[]',
 }
 
-const VAULT_NEEDED = 'true'
-
 export function verifyOutputs(
 	program: string,
-	kind: Declaration['kind'],
+	mode: CredentialMode,
+	isHetzner: boolean,
 ): VerifyOutputs {
-	return { program, vault: needsVault(kind) ? VAULT_NEEDED : '' }
+	return {
+		program,
+		credentials: mode,
+		hetzner_tailnet: String(mode === 'github' && isHetzner),
+	}
 }
 
 function entriesFor(

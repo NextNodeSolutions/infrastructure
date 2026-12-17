@@ -2,22 +2,23 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
 	declaringDirectories,
 	readCheckout,
 } from '../../src/adapters/checkout.ts'
+import { takeReleaseCredentials } from '../../src/adapters/vault.ts'
+import {
+	EXTERNAL_CALLER,
+	deployCaller,
+} from '../../src/domain/deploy-caller.ts'
 import { environmentSetupPlan } from '../../src/domain/environment.ts'
 import { declaresWorkspacePackages } from '../../src/domain/executor.ts'
 import {
-	externalAdmission,
-	findExternalAdmission,
-	externalAudiences,
 	externalClaims,
-	externalTargetReason,
-} from '../../src/domain/external-repository.ts'
-import { renderExternalSetup } from '../../src/domain/external-setup.ts'
+	renderExternalSetup,
+} from '../../src/domain/external-setup.ts'
 import { ownershipOf } from '../../src/domain/ownership.ts'
 import { subjectsOf } from '../../src/domain/subject.ts'
 import {
@@ -39,21 +40,10 @@ const event: PushEvent = {
 	ref: 'refs/heads/main',
 	headSha: '0123456789012345678901234567890123456789',
 }
-const repository = 'walid-mos/yasmine'
-const digest =
-	'bcad19336493ab6d510ec56d579b266e20c58cc8dd851dccab2e942f601480d2'
-const registry = {
-	[event.repositoryId]: {
-		repository,
-		vaultHostnameSha256: digest,
-		workers: {
-			'yasmine-dev': {
-				environment: 'dev',
-				domain: 'dev-ya6ou.nextnode.fr',
-			},
-			yasmine: { environment: 'production' },
-		},
-	},
+const repository = {
+	name: 'walid-mos/yasmine',
+	id: event.repositoryId,
+	ownerId: '42',
 }
 const subjects = subjectsOf('yasmine', '.', {
 	manifest: { name: 'yasmine' },
@@ -96,66 +86,7 @@ const checkout = (workspaceFile: string): string => {
 	return project
 }
 
-describe('external Worker admission', () => {
-	it('rejects unknown IDs, renamed repositories and malformed pins', () => {
-		expect(() =>
-			externalAdmission(registry, {
-				...event,
-				repositoryId: '987654321',
-			}),
-		).toThrow(/no platform release admission/)
-		expect(() =>
-			externalAdmission(registry, { ...event, owner: 'other-owner' }),
-		).toThrow(/no platform release admission/)
-		expect(() =>
-			externalAdmission(
-				{
-					[event.repositoryId]: {
-						repository,
-						vaultHostnameSha256: 'bogus',
-					},
-				},
-				event,
-			),
-		).toThrow(/invalid pinned vault hostname/)
-	})
-
-	it('treats an unlisted repository as not admitted but a malformed registry as an error', () => {
-		expect(findExternalAdmission(registry, event)?.repository).toBe(
-			repository,
-		)
-		expect(
-			findExternalAdmission(registry, { ...event, repositoryId: '42' }),
-		).toBeUndefined()
-		expect(findExternalAdmission({}, event)).toBeUndefined()
-		const malformed = {
-			...registry,
-			'42': {
-				repository: 'someone/else',
-				vaultHostnameSha256: 'bogus',
-				workers: {},
-			},
-		}
-		expect(() => findExternalAdmission(malformed, event)).toThrow(
-			/invalid pinned vault hostname/,
-		)
-		expect(() =>
-			findExternalAdmission(
-				{
-					...registry,
-					'42': {
-						repository: 'a/b',
-						vaultHostnameSha256: digest,
-						workers: {},
-						extra: true,
-					},
-				},
-				event,
-			),
-		).toThrow(/extra/)
-		expect(() => findExternalAdmission([], event)).toThrow()
-	})
-
+describe('external repository configuration', () => {
 	it('classifies a checkout by the packages key of pnpm-workspace.yaml, not its presence', async () => {
 		const settingsOnly = readCheckout(
 			checkout(
@@ -179,40 +110,6 @@ describe('external Worker admission', () => {
 			declaresWorkspacePackages('# packages:\nx:\n  - packages: y\n'),
 		).toBe(false)
 		expect(declaresWorkspacePackages('"packages": [a]\n')).toBe(true)
-	})
-
-	it('binds the approved hostname to a Worker and its environment', () => {
-		const admission = externalAdmission(registry, event)
-		const dev = target('yasmine-dev')
-		const production = target('yasmine')
-		expect(externalTargetReason(admission, 'other', dev)).toMatch(
-			/require main/,
-		)
-		expect(
-			externalTargetReason(admission, 'main', {
-				...dev,
-				deployable: { ...dev.deployable, name: 'yasmine-other' },
-			}),
-		).toMatch(/approved external Worker names and environments/)
-		expect(
-			externalTargetReason(admission, 'main', {
-				...production,
-				declaration: {
-					...production.declaration,
-					domain: 'dev-ya6ou.nextnode.fr',
-				},
-			}),
-		).toMatch(/approved external Worker hostname/)
-		expect(
-			externalTargetReason(admission, 'main', {
-				...production,
-				declaration: { ...production.declaration, approval: false },
-			}),
-		).toMatch(/require manual dispatch/)
-		expect(externalTargetReason(admission, 'main', dev)).toBeUndefined()
-		expect(
-			externalTargetReason(admission, 'main', production),
-		).toBeUndefined()
 	})
 
 	it('keeps ownership distinct for the same Worker name across repository IDs', () => {
@@ -239,68 +136,174 @@ describe('external Worker admission', () => {
 	})
 })
 
-describe('external Worker OIDC and onboarding', () => {
-	it('binds exact repository, numeric ID, event, branch, environment and both workflow refs', () => {
-		expect(externalClaims(repository, event.repositoryId, 'dev')).toEqual({
+describe('external workflow and onboarding', () => {
+	it('generates one caller for PR checks, deploy plan, deploy and publishing with separate permissions', () => {
+		expect(deployCaller('a-third-party').path).toBe(
+			'.github/workflows/nextnode.yml',
+		)
+		expect(deployCaller('NEXTNODESOLUTIONS').path).toBe(
+			'.github/workflows/deploy.yml',
+		)
+		expect(EXTERNAL_CALLER).toContain(
+			'    pull_request:\n        branches: [main]\n        types: [opened, synchronize, reopened, ready_for_review]',
+		)
+		expect(EXTERNAL_CALLER).toContain('    push:\n        branches: [main]')
+		expect(EXTERNAL_CALLER).toContain('    workflow_dispatch:')
+		for (const job of ['checks', 'deploy-plan']) {
+			expect(EXTERNAL_CALLER).toContain(
+				`    ${job}:\n        if: github.event_name == 'pull_request'`,
+			)
+		}
+		expect(EXTERNAL_CALLER).toContain(
+			"    deploy:\n        if: github.event_name != 'pull_request'",
+		)
+		expect(EXTERNAL_CALLER).toContain(
+			"    publish-npm:\n        if: github.event_name == 'push'",
+		)
+		expect(EXTERNAL_CALLER).toContain(
+			'            NEXTNODE_APP_SECRETS: ${{ secrets.NEXTNODE_APP_SECRETS }}',
+		)
+		expect(deployCaller('NextNodeSolutions').content).not.toContain(
+			'NEXTNODE_APP_SECRETS',
+		)
+	})
+
+	it('binds repository identity, event, main, environment and the new caller workflow ref', () => {
+		expect(externalClaims(repository, 'dev', 'push')).toEqual({
 			sub: 'repo:walid-mos/yasmine:environment:development',
 			repository: 'walid-mos/yasmine',
 			repository_id: '123456789',
 			ref: 'refs/heads/main',
 			workflow_ref:
-				'walid-mos/yasmine/.github/workflows/deploy.yml@refs/heads/main',
+				'walid-mos/yasmine/.github/workflows/nextnode.yml@refs/heads/main',
 			job_workflow_ref:
 				'NextNodeSolutions/infrastructure/.github/workflows/deploy.yml@refs/heads/main',
 			environment: 'development',
 			event_name: 'push',
 		})
-		const production = externalClaims(
-			repository,
-			event.repositoryId,
-			'production',
-			'456789123',
-		)
-		expect(production.sub).toBe(
-			'repo:walid-mos@456789123/yasmine@123456789:environment:production',
-		)
-		expect(production.event_name).toBe('workflow_dispatch')
-		expect(() =>
-			externalClaims('walid-mos/*', event.repositoryId, 'dev'),
-		).toThrow(/exact GitHub repository/)
-		expect(externalAudiences(event.repositoryId)).toEqual({
-			platform: 'nextnode-deploy-external-123456789',
-			app: 'nextnode-app-deploy-external-123456789',
+		expect(
+			externalClaims(repository, 'production', 'workflow_dispatch', true),
+		).toMatchObject({
+			sub: 'repo:walid-mos@42/yasmine@123456789:environment:production',
+			environment: 'production',
+			event_name: 'workflow_dispatch',
 		})
+		expect(() =>
+			externalClaims(
+				{ ...repository, name: 'walid-mos/*' },
+				'dev',
+				'push',
+			),
+		).toThrow(/exact GitHub repository/)
 	})
 
-	it('prints required settings for declared environments with separate vaults', () => {
-		const setup = renderExternalSetup({
+	it('prints both options with environment claims and application credentials', () => {
+		const output = renderExternalSetup(
 			repository,
-			id: event.repositoryId,
-			ownerId: '456789123',
-			workers: {
-				yasmine: { environment: 'production', domain: undefined },
-				'yasmine-dev': {
-					environment: 'dev',
-					domain: 'dev-ya6ou.nextnode.fr',
-				},
-			},
-			environments: environmentSetupPlan(
-				subjects.map(({ deployable }) => deployable),
-			).map(({ environment, githubEnvironment }) => ({
-				environment,
-				githubEnvironment,
-				hasAppVault: true,
-			})),
-		}).join('\n')
-		expect(setup).toContain(
-			'NEXTNODE_DEPLOY_TAILSCALE_DEV_CLIENT_ID, NEXTNODE_DEPLOY_TAILSCALE_PROD_CLIENT_ID, NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID, NEXTNODE_APP_INFISICAL_PROJECT_ID',
+			environmentSetupPlan(subjects.map(({ deployable }) => deployable)),
+			subjects,
+		).join('\n')
+		expect(output).toContain(
+			'Infisical platform identity audience: nextnode-deploy',
 		)
-		expect(setup).toContain(
-			'NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID, NEXTNODE_APP_INFISICAL_IDENTITY_ID',
+		expect(output).toContain(
+			'Infisical separate app identity audience: nextnode-app-deploy',
 		)
-		expect(setup).toContain('"dev-ya6ou.nextnode.fr"')
-		expect(setup).not.toContain('TAILSCALE_STAGING_CLIENT_ID')
+		expect(output).toContain('development (main-only)')
+		expect(output).toContain('production (main-only)')
+		expect(output).toContain('Leave NEXTNODE_DEPLOY_INFISICAL_URL unset.')
+		expect(output).toContain('Application secrets: NEXTNODE_APP_SECRETS')
 	})
+})
+
+describe('release credential sources', () => {
+	const identity = { url: 'unused', token: 'unused' }
+	afterEach(() => {
+		vi.unstubAllEnvs()
+		vi.restoreAllMocks()
+	})
+
+	it('refuses direct credentials for organization repositories without a vault URL', () => {
+		vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+		vi.stubEnv('NEXTNODE_DEPLOY_INFISICAL_URL', '')
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'unit-only-token')
+		expect(() =>
+			takeReleaseCredentials('nextnodesolutions', identity, true),
+		).toThrow(/NEXTNODE_DEPLOY_INFISICAL_URL is required/)
+	})
+
+	it('selects vault mode for an external repository with a URL and surfaces invalid vault configuration', async () => {
+		vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+		vi.stubEnv(
+			'NEXTNODE_DEPLOY_INFISICAL_URL',
+			'https://not-on-a-tailnet.example',
+		)
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'unit-only-token')
+		vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'unit-only-account')
+		const credentials = takeReleaseCredentials(
+			'third-party',
+			identity,
+			true,
+		)
+		await expect(credentials.cloudflare()).rejects.toThrow(/MagicDNS host/)
+	})
+
+	it('uses direct secrets only when the URL is absent, scrubs the environment and masks decoded values', async () => {
+		const output = vi
+			.spyOn(process.stdout, 'write')
+			.mockImplementation(() => true)
+		vi.stubEnv('NEXTNODE_DEPLOY_INFISICAL_URL', '')
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'unit-only-token')
+		vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'unit-only-account')
+		vi.stubEnv('PULUMI_CONFIG_PASSPHRASE', '')
+		vi.stubEnv(
+			'NEXTNODE_APP_SECRETS',
+			'{"APP":"first\\nsecond","EXTRA":"unused","EMPTY":""}',
+		)
+		const credentials = takeReleaseCredentials(
+			'third-party',
+			identity,
+			true,
+		)
+		expect(process.env.CLOUDFLARE_API_TOKEN).toBeUndefined()
+		expect(process.env.NEXTNODE_APP_SECRETS).toBeUndefined()
+		await expect(credentials.cloudflare()).resolves.toEqual({
+			cloudflareToken: 'unit-only-token',
+			cloudflareAccount: 'unit-only-account',
+		})
+		await expect(credentials.provisioning()).rejects.toThrow(
+			/PULUMI_CONFIG_PASSPHRASE/,
+		)
+		await expect(credentials.application(['APP'], 'dev')).resolves.toEqual({
+			APP: 'first\nsecond',
+		})
+		expect(output).toHaveBeenCalledWith(
+			'::add-mask::first\n::add-mask::second\n',
+		)
+		await expect(
+			credentials.application(['EMPTY'], 'dev'),
+		).resolves.toEqual({ EMPTY: '' })
+		await expect(
+			credentials.application(['MISSING'], 'dev'),
+		).rejects.toThrow(/missing the required secret MISSING/)
+	})
+
+	it.each(['[]', '{"APP":42}', 'invalid JSON'])(
+		'rejects invalid application secrets %s without echoing the payload',
+		async raw => {
+			vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+			vi.stubEnv('NEXTNODE_DEPLOY_INFISICAL_URL', '')
+			vi.stubEnv('NEXTNODE_APP_SECRETS', raw)
+			const credentials = takeReleaseCredentials(
+				'third-party',
+				identity,
+				true,
+			)
+			await expect(
+				credentials.application(['APP'], 'dev'),
+			).rejects.toThrow(/NEXTNODE_APP_SECRETS/)
+		},
+	)
 })
 
 it('decodes the external Worker declaration and produces distinct D1/R2 and routing config', () => {

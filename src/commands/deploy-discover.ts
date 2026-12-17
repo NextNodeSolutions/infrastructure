@@ -16,7 +16,6 @@ import { deploys, gateReason } from '../domain/occasion.ts'
 
 import { isNpmWorkflow } from './deploy-job.ts'
 import { survey } from './deploy-survey.ts'
-import { externalPlanRows } from './external-release.ts'
 
 import type { PlanRow } from '../domain/deploy-summary.ts'
 import type { Deployable } from '../domain/deployable.ts'
@@ -94,14 +93,11 @@ export async function deployDiscover(): Promise<void> {
 	if (!deploys(event)) return nothing(NOT_DEFAULT_BRANCH)
 	const surveyed = await survey(project, event, api)
 	if (!surveyed) return nothing(NOTHING_DECLARED)
-	const routed = routeRows(
+	const rows = routeRows(
 		surveyed.rows,
 		npmWorkflow ? 'npm workflow' : 'release workflow',
 		event,
 	)
-	const rows = npmWorkflow
-		? routed
-		: externalPlanRows(programRoot(), event, routed, surveyed.subjects)
 	if (npmWorkflow) {
 		const packages = rows
 			.filter(row => publishesToNpm(row.deployable.kind))

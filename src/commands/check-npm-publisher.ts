@@ -5,7 +5,7 @@ import { publishToken } from '../adapters/npm.ts'
 import { takeRunIdentity } from '../adapters/run-identity.ts'
 import { markdownTable } from '../domain/markdown-table.ts'
 import { refuseUnlessDeploying } from '../domain/occasion.ts'
-import { DEPLOY_WORKFLOW_FILE, NPM_PACKAGE_PAGE } from '../domain/platform.ts'
+import { callerFile, NPM_PACKAGE_PAGE } from '../domain/platform.ts'
 import { causeOf } from '../domain/refusal.ts'
 
 const PACKAGE_NAME = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/
@@ -51,7 +51,7 @@ export async function checkNpmPublisher(): Promise<void> {
 			'',
 			...markdownTable(['Package', 'GitHub identity', 'npm'], rows),
 			'',
-			`For a missing publisher, use organization \`${event.owner}\`, repository \`${event.repository}\`, and workflow \`${DEPLOY_WORKFLOW_FILE}\`. Leave environment empty, enable **Allow npm publish**, and confirm with npm two-factor authentication.`,
+			`For a missing publisher, use organization \`${event.owner}\`, repository \`${event.repository}\`, and workflow \`${callerFile(event.owner)}\`. Leave environment empty, enable **Allow npm publish**, and confirm with npm two-factor authentication.`,
 			'',
 			'Re-run this failed job after saving the npm settings. A successful exchange confirms that npm recognizes GitHub. Direct publish permission is verified by the Release job.',
 			'',

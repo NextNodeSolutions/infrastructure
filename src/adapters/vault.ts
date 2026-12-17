@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import { decoder } from '../domain/decode.ts'
 import { ENVIRONMENT_SPECS, PRODUCTION } from '../domain/environment.ts'
 import {
@@ -9,10 +7,12 @@ import {
 	HETZNER_SECRETS,
 	PLATFORM_SECRETS,
 	refuseUntrustedTailnetHost,
+	releaseCredentialMode,
 	VAULT_VARIABLES,
 } from '../domain/platform.ts'
 
 import { takeOptionalVariable } from './environment.ts'
+import { takeDirectCredentials } from './github-release-secrets.ts'
 import { maskSecret } from './github.ts'
 import { fieldsOf, isSuccess, messageOf, send } from './http.ts'
 import { identityToken } from './run-identity.ts'
@@ -27,6 +27,7 @@ import type {
 	RawVaultConfig,
 	VaultConfig,
 } from '../domain/platform.ts'
+import type { ReleaseCredentials } from './github-release-secrets.ts'
 import type { Reply } from './http.ts'
 import type { RunIdentity } from './run-identity.ts'
 
@@ -34,7 +35,7 @@ const decode = decoder(message => new Error(`The vault: ${message}`))
 // A newly connected Tailscale node can take a few seconds to become visible to peers.
 const REACH_PATIENCE = { everyMs: 2000, forMs: 60_000 }
 
-export function takeVaultConfig(): RawVaultConfig {
+function takeVaultConfig(): RawVaultConfig {
 	const url = takeOptionalVariable(VAULT_VARIABLES.url)
 	if (url) maskSecret(url)
 	return {
@@ -111,7 +112,9 @@ async function readSecret(
 		)
 	}
 	const secret = decode.record(fieldsOf(reply, 'The vault').secret, name)
-	return decode.string(secret, 'secretValue')
+	const secretValue = decode.string(secret, 'secretValue')
+	if (secretValue) maskSecret(secretValue)
+	return secretValue
 }
 
 async function openVault(
@@ -120,20 +123,9 @@ async function openVault(
 	options?: { readonly audience?: string; readonly environment?: string },
 ): Promise<{ readonly vault: VaultConfig; readonly token: string }> {
 	const config = decodeVaultConfig(raw)
-	if (
-		raw.external &&
-		vaultHostnameDigest(config.hostname) !== raw.external.hostnameSha256
-	) {
-		throw new Error(
-			`${VAULT_VARIABLES.url} does not match the platform-approved external vault hostname`,
-		)
-	}
 	const vault = {
 		...config,
-		audience:
-			options?.audience ??
-			raw.external?.audiences.platform ??
-			config.audience,
+		audience: options?.audience ?? config.audience,
 		environment: options?.environment ?? config.environment,
 	}
 	maskSecret(vault.hostname)
@@ -146,11 +138,7 @@ async function openVault(
 	return { vault, token }
 }
 
-export function vaultHostnameDigest(hostname: string): string {
-	return createHash('sha256').update(hostname).digest('hex')
-}
-
-export async function cloudflareCredentials(
+async function cloudflareCredentials(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
 ): Promise<CloudflareCredentials> {
@@ -159,11 +147,10 @@ export async function cloudflareCredentials(
 		readSecret(vault, token, PLATFORM_SECRETS.cloudflareToken),
 		readSecret(vault, token, PLATFORM_SECRETS.cloudflareAccount),
 	])
-	maskSecret(cloudflareToken)
 	return { cloudflareToken, cloudflareAccount }
 }
 
-export async function provisioningCredentials(
+async function provisioningCredentials(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
 ): Promise<PlatformCredentials> {
@@ -180,12 +167,10 @@ async function platformSecrets({
 			readSecret(vault, token, PLATFORM_SECRETS.cloudflareAccount),
 			readSecret(vault, token, PLATFORM_SECRETS.statePassphrase),
 		])
-	maskSecret(cloudflareToken)
-	maskSecret(statePassphrase)
 	return { cloudflareToken, cloudflareAccount, statePassphrase }
 }
 
-export async function hetznerCredentials(
+async function hetznerCredentials(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
 ): Promise<HetznerCredentials> {
@@ -198,29 +183,27 @@ export async function hetznerCredentials(
 			readSecret(vault, token, HETZNER_SECRETS.tailscaleId),
 			readSecret(vault, token, HETZNER_SECRETS.tailscaleSecret),
 		])
-	maskSecret(hetznerToken)
-	maskSecret(tailscaleSecret)
 	return { ...platform, hetznerToken, tailscaleId, tailscaleSecret }
 }
 
-export type RawAppVault = {
+type RawAppVault = {
 	readonly [Key in keyof typeof APP_VAULT_VARIABLES]: string | undefined
 }
 
-export function takeAppVaultConfig(): RawAppVault {
+function takeAppVaultConfig(): RawAppVault {
 	return {
 		project: takeOptionalVariable(APP_VAULT_VARIABLES.project),
 		identity: takeOptionalVariable(APP_VAULT_VARIABLES.identity),
 	}
 }
 
-export type AppSecretVault = {
+type AppSecretVault = {
 	readonly identity: RunIdentity
 	readonly vault: RawVaultConfig
 	readonly appVault: RawAppVault
 }
 
-export async function appSecrets(
+async function appSecrets(
 	source: AppSecretVault,
 	names: readonly string[],
 	environment: DeployEnvironment = PRODUCTION,
@@ -243,7 +226,7 @@ export async function appSecrets(
 		identity,
 		{ ...platform, project, identity: appIdentity },
 		{
-			audience: platform.external?.audiences.app ?? APP_VAULT_AUDIENCE,
+			audience: APP_VAULT_AUDIENCE,
 			environment: ENVIRONMENT_SPECS[environment].vaultEnvironment,
 		},
 	)
@@ -251,9 +234,31 @@ export async function appSecrets(
 		await Promise.all(
 			[...new Set(names)].map(async name => {
 				const secret = await readSecret(vault, token, name)
-				if (secret) maskSecret(secret)
 				return [name, secret]
 			}),
 		),
 	)
+}
+
+// Read and remove credentials before Release can start a child process.
+export function takeReleaseCredentials(
+	owner: string,
+	identity: RunIdentity,
+	isProviderRelease: boolean,
+): ReleaseCredentials {
+	const vault = takeVaultConfig()
+	const appVault = takeAppVaultConfig()
+	const github = takeDirectCredentials()
+	if (
+		isProviderRelease &&
+		releaseCredentialMode(owner, Boolean(vault.url)) === 'github'
+	)
+		return github
+	return {
+		cloudflare: () => cloudflareCredentials(identity, vault),
+		provisioning: () => provisioningCredentials(identity, vault),
+		hetzner: () => hetznerCredentials(identity, vault),
+		application: (names, environment) =>
+			appSecrets({ identity, vault, appVault }, names, environment),
+	}
 }
