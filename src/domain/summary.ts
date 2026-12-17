@@ -6,9 +6,11 @@ import {
 	repositoryChecks,
 } from './checks.ts'
 import { markdownTable } from './markdown-table.ts'
+import { REPO_CHECKS_FILE } from './repo-checks.ts'
 
 import type { Executor } from './executor.ts'
-import type { Package } from './plan.ts'
+import type { Row } from './markdown-table.ts'
+import type { CheckEntry, Package, Plan } from './plan.ts'
 import type { Selection } from './selection.ts'
 
 export type Discovery = {
@@ -22,8 +24,13 @@ export type Discovery = {
 	readonly programRevision: string
 }
 
-export const NO_MANIFEST_SUMMARY =
-	'Nothing to check: the repository root holds no package.json.\n'
+export type RepoChecksDiscovery = {
+	readonly plan: Plan
+	readonly isPullRequest: boolean
+	readonly programRevision: string
+}
+
+export const NO_MANIFEST_SUMMARY = `Nothing to check: the repository root holds neither package.json nor ${REPO_CHECKS_FILE}.\n`
 
 export function renderSummary(discovery: Discovery): string {
 	const rows = discovery.packages.map(member => [
@@ -39,6 +46,56 @@ export function renderSummary(discovery: Discovery): string {
 		`Once for the whole repository: ${repositoryWide(discovery).join(', ')}.`,
 		'',
 		mergeGate(discovery.merge, discovery.isPullRequest),
+		'',
+		`Checks program at \`${discovery.programRevision}\`.`,
+		'',
+	].join('\n')
+}
+
+function checkTarget(entry: CheckEntry): string {
+	switch (entry.kind) {
+		case 'cargo':
+			return `cargo ${entry.check}`
+		case 'bend':
+			return `\`${entry.script}\` (Bend ${entry.version})`
+		case 'python-unittest':
+			return `\`${entry.directory}\``
+		case 'shellcheck':
+			return entry.files.map(file => `\`${file}\``).join(', ')
+		case 'audit':
+			return 'pnpm-lock.yaml'
+		case 'script':
+			return `\`${entry.script}\``
+		default:
+			throw new Error('Unsupported check entry')
+	}
+}
+
+export function renderRepoChecksSummary(
+	discovery: RepoChecksDiscovery,
+): string {
+	const rows: Row[] = [
+		...discovery.plan.quality.map(entry => [
+			entry.name,
+			'quality',
+			checkTarget(entry),
+		]),
+		...discovery.plan.merge.map(entry => [
+			entry.name,
+			'merge',
+			checkTarget(entry),
+		]),
+	]
+	if (discovery.plan.build && 'kind' in discovery.plan.build) {
+		rows.push(['Build', 'build', 'cargo build --release'])
+	}
+	const mergeNames = discovery.plan.merge.map(entry => entry.name)
+	return [
+		`Selected opt-in repository checks from \`${REPO_CHECKS_FILE}\`.`,
+		'',
+		...markdownTable(['Check', 'Stage', 'Target'], rows),
+		'',
+		mergeGate(mergeNames, discovery.isPullRequest),
 		'',
 		`Checks program at \`${discovery.programRevision}\`.`,
 		'',

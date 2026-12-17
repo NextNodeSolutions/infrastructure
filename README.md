@@ -9,16 +9,16 @@ The repository has two parts: workflow files under [.github/workflows](.github/w
 ```mermaid
 stateDiagram-v2
     [*] --> Discover
-    Discover --> Done: no package.json
+    Discover --> Done: neither checks declaration exists
     Discover --> Refused: manifest incomplete
-    Discover --> Fast: a package.json
+    Discover --> Fast: checks declared
     state Fast {
         direction LR
         Security: Security audit
         Quality: lint, format, type-check, unit tests
         Ready: Ready for review (when merge checks exist)
     }
-    Fast --> Build: security and code quality passed, build declared
+    Fast --> Build: applicable security and quality checks passed, build declared
     Ready --> Merge: pull request is ready for review
     Ready --> Blocked: pull request is a draft
     Merge --> Done: every check and build passed
@@ -32,11 +32,11 @@ stateDiagram-v2
     Done --> [*]
 ```
 
-1. **Discover** checks out the project with full history, validates the root `package.json`, selects the packages a change reaches, and emits three check matrices — `security` (the security audit), `quality` (fast code-quality scripts), and `merge` (slow merge-gate scripts, including workspace-root repository-wide checks) — plus `build`. Its summary states what was selected, why, which checks wait for ready for review, and which revision of the program decided.
+1. **Discover** checks out the project with full history, reads the root checks declaration, selects the packages a change reaches in a workspace, and emits three check matrices — `security` (the security audit), `quality` (fast code-quality scripts), and `merge` (slow merge-gate scripts, including workspace-root repository-wide checks) — plus `build`. Its summary states what was selected, why, which checks wait for ready for review, and which revision of the program decided.
 2. **Security** and **Code quality** run on every push, including draft pull requests, in parallel as separate pull request statuses. One failure does not stop sibling checks.
-3. **Build** runs after `Security` and `Code quality` pass, for the selected packages that declare a `build` script, in dependency order.
+3. **Build** runs after `Security` and `Code quality` pass, when a build is declared. Workspace builds run in dependency order.
 4. **Ready for review** and **Merge checks** (`test:integration`, `test:e2e`, `proof:check`): whenever the run selects at least one merge check, `Ready for review` checks the pull request's live draft state through the GitHub API before the merge matrix starts. On a draft pull request, it fails and skips the merge checks so the draft run cannot satisfy the ruleset once the pull request is marked ready (GitHub ruleset-required workflows run only on `opened`, `synchronize`, and `reopened`, never on `ready_for_review`). Once the pull request is marked ready for review, re-running the failed jobs of that run — or pushing a new commit — passes `Ready for review` and runs the merge checks without re-running already-green fast checks. On every push to a ready pull request, merge checks run and block merge on failure.
-5. The ruleset reads the run's conclusion: a failed check, build, or draft gate blocks merge, and a repository without a root `package.json` merges freely.
+5. The ruleset reads the run's conclusion: a failed check, build, or draft gate blocks merge, and a repository without either checks declaration has no `Checks` gate to satisfy beyond discovery.
 
 A newer push to a pull request cancels the run in progress. A run invoked via `workflow_call` keeps its caller's lifecycle and is not cancelled; callers must grant `contents: read` and `pull-requests: read` (GitHub validates reusable workflow job permissions before any job starts). Details on job structure, graph selection, and failure outcomes are in [docs/architecture.md](docs/architecture.md).
 
@@ -79,7 +79,7 @@ On pull requests into the default branch, `Deploy plan` previews the same select
 
 ## What a project declares
 
-Everything `Checks` needs lives in the root `package.json`. A missing or invalid field refuses Discover with an annotation on `package.json` before any job installs dependencies.
+JavaScript repositories declare their checks in the root `package.json`. A missing or invalid field refuses Discover with an annotation on `package.json` before any job installs dependencies.
 
 | Field            | Read as                                                                                                                                                                                      |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -102,7 +102,19 @@ Known scripts and the pull request status each produces (catalogue in [src/domai
 
 Both single-package repositories and pnpm workspaces are supported. In a workspace, each package declares its own checks and its status carries the package name, such as `Lint (@scope/name)`. Workspace root scripts are not run as checks except for repository-wide checks marked in the catalogue (`proof:check`), which run once from the root on every pull request in addition to any package-level declarations.
 
-## What the platform runs in every repository
+### Checks for repositories without `package.json`
+
+Add `nextnode-checks.json` at the repository root and declare the checks that apply. The schema lives in [src/domain/repo-checks.ts](src/domain/repo-checks.ts). Paths are relative to the repository root and must resolve inside it.
+
+| Field                            | What it enables                                                                                                              |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `cargo.checks`                   | Cargo format (`fmt`), Clippy (`clippy`), and tests (`test`). Cargo requires a committed `Cargo.lock`.                        |
+| `cargo.build`                    | A locked Cargo release build after code quality passes.                                                                      |
+| `bend.version` and `bend.script` | A shell script that verifies the Bend proofs with a [pinned Bend release](src/domain/bend-cli.ts). Runs at Ready for review. |
+| `python.unittest`                | Python's standard-library unittest discovery in the listed directories.                                                      |
+| `shellcheck.files`               | ShellCheck on the listed scripts.                                                                                            |
+
+## What the platform runs for pnpm repositories
 
 Platform-required checks depend on nothing a project declares and cannot be disabled or weakened by project configuration.
 
@@ -135,7 +147,7 @@ A project repository keeps no `.github/workflows/` file of its own: a repository
 
 ### Project repository
 
-1. Declare `packageManager` (`pnpm@X.Y.Z`), `engines.node` (a major Node strips types on; see [src/domain/toolchain.ts](src/domain/toolchain.ts)), and the desired check and `build` `scripts` in the root `package.json`.
+1. Declare the checks in the root `package.json` or `nextnode-checks.json`, as described above.
 2. To deploy, add `nextnode.toml` at the repository root (single package) or beside each deployable workspace package's `package.json`, and `.github/workflows/deploy.yml` with the exact text the `Deploy plan` summary shows. Production is the only CI environment. See [docs/nextnode-toml.md](docs/nextnode-toml.md) and [docs/deployment.md](docs/deployment.md#per-repository).
 3. For npm packages, set the package `repository` field and run `pnpm setup-npm <path-to-project-checkout>` from a checkout of this repository with dependencies installed before the first publishing merge. See [docs/deployment.md](docs/deployment.md#setting-up-npm).
 

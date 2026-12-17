@@ -63,7 +63,7 @@ Node loads the TypeScript sources directly with type stripping and no build step
 
 Third-party packages are dynamically imported only where called, keeping check commands and dependency-free commands (`check-npm-publisher`) runnable with nothing installed.
 
-Jobs that do not run project scripts use the Node version pinned in `.node-version`. Jobs that install, check, or build the project run on the project's declared `engines.node` major, which is why that major must support Node type stripping.
+The program runs on the Node version pinned in `.node-version` unless it checks or builds a pnpm project. Those jobs run on the project's declared `engines.node` major, which must support Node type stripping.
 
 ## Checks
 
@@ -76,9 +76,12 @@ sequenceDiagram
     participant R as Project checkout
     participant N as npm
     participant G as GitHub channels
-    P->>R: read the root manifest
-    alt no manifest
+    P->>R: read the root checks declaration
+    alt no declaration
         P->>G: outputs that select nothing, summary says why
+    else opted in via nextnode-checks.json
+        P->>R: validate opt-in checks and their paths
+        P->>G: write matrices, build, and the discovery summary
     else manifest incomplete
         Note over P,G: refused with an annotation on package.json naming the field
     else
@@ -96,7 +99,7 @@ sequenceDiagram
     end
 ```
 
-Discover validates the root `package.json` before fetching pnpm (via `npm exec --package=pnpm@<version>`), so a bad `packageManager` or `engines.node` always fails with a clear file annotation. Its outputs (`node`, `security`, `quality`, `merge`, `mergeNames`, `build`) are the contract with downstream jobs. Each matrix entry carries a `kind` (`script` or `audit`); script entries and `build` also carry the detected `executor`. `mergeNames` carries only the JSON list of merge check names so the `Ready for review` job stays well below Linux's single environment variable limit even at GitHub's matrix cap. Every output is strictly single-line; values containing line breaks are refused by [src/adapters/github.ts](../src/adapters/github.ts).
+Discover validates the root `package.json` before fetching pnpm (via `npm exec --package=pnpm@<version>`), so a bad `packageManager` or `engines.node` always fails with a clear file annotation. Its outputs (`node`, `security`, `quality`, `merge`, `mergeNames`, `build`) are the contract with downstream jobs. Each matrix entry carries a `kind`. Entries for pnpm scripts and builds carry the detected `executor`. `mergeNames` carries only the JSON list of merge check names so the `Ready for review` job stays well below Linux's single environment variable limit even at GitHub's matrix cap. Every output is strictly single-line; values containing line breaks are refused by [src/adapters/github.ts](../src/adapters/github.ts).
 
 #### Which packages run
 
@@ -123,7 +126,7 @@ Package selection applies to package-scoped checks and `build` only. Repository-
 
 ### Ready for review and merge checks
 
-Checks in [src/domain/checks.ts](../src/domain/checks.ts) belong to two stages: `quality` (runs on every push, drafts included) and `merge` (runs once the pull request is ready for review). `Security audit` always runs in its own `security` matrix on every push.
+Checks in [src/domain/checks.ts](../src/domain/checks.ts) belong to two stages: `quality` (runs on every push, drafts included) and `merge` (runs once the pull request is ready for review). `Security audit` runs in its own `security` matrix for pnpm projects.
 
 When `merge` is non-empty, `Ready for review` runs once before the `merge` matrix expands (a point-in-time check). It checks out nothing of the project, uses `contents: read` and `pull-requests: read`, and reads the pull request's live `draft` boolean from the GitHub API rather than from the event payload — because a re-run keeps the event payload of the first attempt.
 
@@ -140,14 +143,18 @@ sequenceDiagram
     participant J as Job
     participant P as Program
     participant R as Project checkout
-    J->>J: set up pnpm at the declared version and the project's Node with pnpm cache
+    opt pnpm project
+        J->>J: set up the project's pnpm and Node versions
+    end
     J->>P: run with CHECK or BUILD as one JSON variable
-    alt script check or build
+    alt pnpm script check or build
         P->>R: pnpm install --frozen-lockfile
         P->>R: run the executor's commands for the package and script
     else security audit
         P->>P: copy pnpm-lock.yaml beside an empty package.json in RUNNER_TEMP
         P->>P: run pnpm audit --audit-level high there without installing
+    else opted-in repository check or build
+        P->>R: run the selected tool with arguments from the central catalogue
     end
 ```
 
@@ -161,18 +168,20 @@ A workspace root repository-wide check runs with the `single` executor from the 
 
 ### What a failure leaves
 
-| Outcome                                                       | On the pull request                                                                                                           |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Root `package.json` cannot be read, or a required field fails | Discover fails with an annotation on `package.json`. No downstream job starts.                                                |
-| Draft pull request with merge checks declared                 | Security, Code quality, and Build run; Ready for review fails, merge checks are skipped, and merge stays blocked until ready. |
-| A security or code quality check fails                        | Its status is red, sibling checks finish (`fail-fast: false`), and Build is skipped.                                          |
-| A merge check fails                                           | Its status is red, sibling merge checks finish (`fail-fast: false`), and merge is blocked.                                    |
-| Build fails                                                   | The Build status is red.                                                                                                      |
-| A newer push arrives on the pull request                      | The in-progress run is cancelled.                                                                                             |
-| No root `package.json`                                        | Discover is green, no other job runs, and the summary explains why.                                                           |
-| A dependency has a high or critical advisory                  | Security audit fails and prints the advisories and patched versions.                                                          |
-| No `pnpm-lock.yaml` beside root `package.json`                | Security audit fails with an annotation on `pnpm-lock.yaml`.                                                                  |
-| The program hits an unexpected error                          | The job fails with an error annotation and the step log shows the failing command.                                            |
+| Outcome                                                                                                                                                                                    | On the pull request                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Root `package.json` cannot be read, or a required field fails                                                                                                                              | Discover fails with an annotation on `package.json`. No downstream job starts.                                                |
+| Draft pull request with merge checks declared                                                                                                                                              | Security, Code quality, and Build run; Ready for review fails, merge checks are skipped, and merge stays blocked until ready. |
+| A security or code quality check fails                                                                                                                                                     | Its status is red, sibling checks finish (`fail-fast: false`), and Build is skipped.                                          |
+| A merge check fails                                                                                                                                                                        | Its status is red, sibling merge checks finish (`fail-fast: false`), and merge is blocked.                                    |
+| Build fails                                                                                                                                                                                | The Build status is red.                                                                                                      |
+| A newer push arrives on the pull request                                                                                                                                                   | The in-progress run is cancelled.                                                                                             |
+| Neither root checks declaration exists                                                                                                                                                     | Discover is green, no other job runs, and the summary explains why.                                                           |
+| `nextnode-checks.json` is invalid, sits beside a root `package.json`, opts into Cargo without a committed `Cargo.lock`, or names a path that is missing or resolves outside the repository | Discover fails with an annotation on the file it names. No downstream job starts.                                             |
+| The Bend archive does not match its pinned SHA-256 digest                                                                                                                                  | The Proofs job fails before extracting anything; the proof script never runs.                                                 |
+| A dependency has a high or critical advisory                                                                                                                                               | Security audit fails and prints the advisories and patched versions.                                                          |
+| No `pnpm-lock.yaml` beside root `package.json`                                                                                                                                             | Security audit fails with an annotation on `pnpm-lock.yaml`.                                                                  |
+| The program hits an unexpected error                                                                                                                                                       | The job fails with an error annotation and the step log shows the failing command.                                            |
 
 ## Deployments
 
@@ -182,11 +191,13 @@ A workspace root repository-wide check runs with the `single` executor from the 
 
 This boundary covers `Checks`. Deployment workflows preserve it for every job that runs the project and add a second boundary around credentialed jobs in [deployment.md](deployment.md#trust-boundary).
 
-| Trusted                                                                                                                 | Untrusted                                                                                                                     |
-| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| The runner job with its read-only repository token (`contents: read`, plus `pull-requests: read` on `Ready for review`) | The project's code, dependencies and lifecycle scripts, `.npmrc`, workspace config, package names, script names, and lockfile |
+| Trusted                                                                                                                 | Untrusted                                                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The runner job with its read-only repository token (`contents: read`, plus `pull-requests: read` on `Ready for review`) | The project's code, dependencies and lifecycle scripts, `.npmrc`, workspace config, package names, script names, and lockfile; `nextnode-checks.json`, the paths it declares, the Bend proof script, the Python tests and the Cargo build scripts it opts into |
 
 Checkout steps set `persist-credentials: false`, and `Checks` requests no write permissions or OIDC identity token. `Ready for review` checks out nothing of the project, reads `GITHUB_TOKEN` once via `takeGitHub` (removing it from `process.env`), reads the pull request number from GitHub's event payload, and queries only `GET /repos/<owner>/<repo>/pulls/<number>`. Every project-controlled value crosses the boundary only as decoded JSON, as an element of a child-process argument array (never passed to a shell), or as an explicit `env` variable. No `run:` line interpolates a project value. Outputs and workflow commands pass exclusively through [src/adapters/github.ts](../src/adapters/github.ts), which rejects line breaks in outputs and escapes command properties and data.
+
+`nextnode-checks.json` chooses checks from the program's catalogue and names paths; it never supplies a command, an argument or a tool version outside that catalogue ([src/domain/repo-checks.ts](../src/domain/repo-checks.ts), [src/domain/commands.ts](../src/domain/commands.ts)). A declared path is confined twice: its text must be repository-relative, made only of letters, digits, `_`, `.`, `-` and `/`, with no leading `/` or `-` and no `.` or `..` segment, and on disk it must exist and, links resolved, stay inside the checkout. Discover checks both, and each check job checks the disk again before it runs the tool. The Bend CLI is downloaded from the release the program pins per version and platform ([src/domain/bend-cli.ts](../src/domain/bend-cli.ts)) into `RUNNER_TEMP`, and its archive's SHA-256 digest is compared with the pinned one before anything is extracted. The proof script then runs with only `HOME` and `PATH`, Bend first on it, in its environment.
 
 The security audit must not be influenced by project configuration, so [src/adapters/audit.ts](../src/adapters/audit.ts) never executes `pnpm install` and never runs `pnpm audit` inside the project tree. It copies only `pnpm-lock.yaml` beside an empty `{}` `package.json` in a fresh directory under `RUNNER_TEMP` and runs `pnpm audit --audit-level high` there.
 

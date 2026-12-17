@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+	decodeBuildPlan,
+	decodeCheckEntry,
+} from '../../src/domain/check-inputs.ts'
+import {
 	AUDIT_LABEL,
 	BUILD_SCRIPT,
 	declaredChecks,
@@ -17,11 +21,7 @@ import {
 import { executorFor } from '../../src/domain/executor.ts'
 import { decodeManifest } from '../../src/domain/manifest.ts'
 import { NOTHING_TO_CHECK, outputsFor } from '../../src/domain/outputs.ts'
-import {
-	decodeBuildPlan,
-	decodeCheckEntry,
-	planFor,
-} from '../../src/domain/plan.ts'
+import { planFor } from '../../src/domain/plan.ts'
 import { decodeMergeNames } from '../../src/domain/readiness.ts'
 import { causeOf, Refusal } from '../../src/domain/refusal.ts'
 import {
@@ -640,7 +640,11 @@ describe('checks catalogue, planFor, and decoders', () => {
 		)
 		expect(() =>
 			decodeCheckEntry({ kind: 'shell', name: 'x' }, 'CHECK'),
-		).toThrow(new Error('CHECK: kind must be one of script, audit'))
+		).toThrow(
+			new Error(
+				'CHECK: kind must be one of script, audit, cargo, bend, python-unittest, shellcheck',
+			),
+		)
 		expect(() =>
 			decodeCheckEntry(
 				{

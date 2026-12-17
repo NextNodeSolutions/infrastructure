@@ -4,11 +4,16 @@ import {
 	hasBuildScript,
 	repositoryChecks,
 } from './checks.ts'
-import { decoder } from './decode.ts'
-import { EXECUTORS } from './executor.ts'
+import {
+	BEND_LABEL,
+	CARGO_CHECK_LABELS,
+	SHELLCHECK_LABEL,
+} from './repo-checks.ts'
 
+import type { BendVersion } from './bend-cli.ts'
 import type { Stage } from './checks.ts'
 import type { Executor } from './executor.ts'
+import type { CargoCheckName, RepoChecksConfig } from './repo-checks.ts'
 
 export type Package = {
 	readonly name: string
@@ -29,21 +34,56 @@ export type AuditCheck = {
 	readonly name: string
 }
 
-export type CheckEntry = ScriptCheck | AuditCheck
+export type CargoCheck = {
+	readonly kind: 'cargo'
+	readonly name: string
+	readonly check: CargoCheckName
+}
 
-const CHECK_KINDS = ['script', 'audit'] as const
+export type BendCheck = {
+	readonly kind: 'bend'
+	readonly name: string
+	readonly version: BendVersion
+	readonly script: string
+}
 
-export type BuildPlan = {
+export type PythonUnittestCheck = {
+	readonly kind: 'python-unittest'
+	readonly name: string
+	readonly directory: string
+}
+
+export type ShellcheckCheck = {
+	readonly kind: 'shellcheck'
+	readonly name: string
+	readonly files: readonly string[]
+}
+
+export type CheckEntry =
+	| ScriptCheck
+	| AuditCheck
+	| CargoCheck
+	| BendCheck
+	| PythonUnittestCheck
+	| ShellcheckCheck
+
+export type PnpmBuildPlan = {
 	readonly executor: Executor
 	readonly packages: readonly string[]
 }
+
+export type CargoBuildPlan = {
+	readonly kind: 'cargo'
+}
+
+export type BuildPlan = PnpmBuildPlan | CargoBuildPlan
 
 // Security and code quality run on every push. The merge checks run once the pull
 // request is ready for review, and Build once security and code quality passed.
 export type Plan = {
 	readonly security: readonly AuditCheck[]
-	readonly quality: readonly ScriptCheck[]
-	readonly merge: readonly ScriptCheck[]
+	readonly quality: readonly CheckEntry[]
+	readonly merge: readonly CheckEntry[]
 	readonly build: BuildPlan | undefined
 }
 
@@ -107,29 +147,44 @@ export function planFor(
 	}
 }
 
-export function decodeCheckEntry(parsed: unknown, source: string): CheckEntry {
-	const decode = decoder(message => new Error(`${source}: ${message}`))
-	const fields = decode.record(parsed, source)
-	const kind = decode.oneOf(fields, 'kind', CHECK_KINDS)
-	const name = decode.string(fields, 'name')
-	if (kind === 'audit') return { kind, name }
+export function repoChecksPlanFor(config: RepoChecksConfig): Plan {
+	const cargoEntries: readonly CargoCheck[] = (
+		config.cargo?.checks ?? []
+	).map(check => ({
+		kind: 'cargo',
+		name: CARGO_CHECK_LABELS[check],
+		check,
+	}))
+	const pythonEntries: readonly PythonUnittestCheck[] = (
+		config.python?.unittest ?? []
+	).map(directory => ({
+		kind: 'python-unittest',
+		name: `Python tests (${directory})`,
+		directory,
+	}))
+	const shellcheckEntries: readonly ShellcheckCheck[] = config.shellcheck
+		? [
+				{
+					kind: 'shellcheck',
+					name: SHELLCHECK_LABEL,
+					files: config.shellcheck.files,
+				},
+			]
+		: []
+	const mergeEntries: readonly BendCheck[] = config.bend
+		? [
+				{
+					kind: 'bend',
+					name: BEND_LABEL,
+					version: config.bend.version,
+					script: config.bend.script,
+				},
+			]
+		: []
 	return {
-		kind,
-		name,
-		package: decode.string(fields, 'package'),
-		script: decode.string(fields, 'script'),
-		executor: decode.oneOf(fields, 'executor', EXECUTORS),
-	}
-}
-
-export function decodeBuildPlan(parsed: unknown, source: string): BuildPlan {
-	const decode = decoder(message => new Error(`${source}: ${message}`))
-	const fields = decode.record(parsed, source)
-	if (!('packages' in fields)) {
-		throw new Error(`${source}: packages must be a list of names`)
-	}
-	return {
-		executor: decode.oneOf(fields, 'executor', EXECUTORS),
-		packages: decode.strings(fields, 'packages'),
+		security: [],
+		quality: [...cargoEntries, ...pythonEntries, ...shellcheckEntries],
+		merge: mergeEntries,
+		build: config.cargo?.build ? { kind: 'cargo' } : undefined,
 	}
 }
