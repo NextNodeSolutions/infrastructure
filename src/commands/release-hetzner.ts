@@ -29,6 +29,7 @@ import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
 import type { HetznerCredentials } from '../domain/platform.ts'
 import type { HetznerSubject } from '../domain/subject.ts'
 import type { ReleaseContext } from './deploy-job.ts'
+import type { Claims } from './release-hetzner-claims.ts'
 
 export type HetznerContext = ReleaseContext & {
 	readonly token: string
@@ -142,6 +143,7 @@ async function prepareHetzner(
 		routes: claims.routes,
 		runtime: hetznerRuntime(declaration, app, external, images),
 		finishStorage: app.finishStorage,
+		finishWww: claims.finishWww,
 	}
 }
 
@@ -151,6 +153,7 @@ type Prepared = Awaited<ReturnType<typeof openDestination>> & {
 	readonly routes: AppProvision['routes']
 	readonly runtime: ReturnType<typeof hetznerRuntime>
 	readonly finishStorage: ProvisionedApp['finishStorage']
+	readonly finishWww: Claims['finishWww']
 }
 
 export async function releaseHetzner(
@@ -179,7 +182,16 @@ export async function releaseHetzner(
 				{ cause: error },
 			)
 		})
-	return describeRelease(subject, context.event.headSha, prepared, deployed)
+	const redirect = await prepared.finishWww()
+	return describeRelease(
+		subject,
+		context.event.headSha,
+		{
+			...prepared,
+			facts: [...prepared.facts, ...redirect],
+		},
+		deployed,
+	)
 }
 
 function describeRelease(

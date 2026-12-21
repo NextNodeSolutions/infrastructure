@@ -20,6 +20,7 @@ export type Bucket = { readonly binding: string }
 
 export type WorkerEnvironmentConfig = {
 	readonly domain: string | undefined
+	readonly www?: false
 	readonly variables: Readonly<Record<string, string>>
 	readonly approval: boolean
 }
@@ -37,13 +38,14 @@ export type WorkerDeclaration = {
 	readonly databases: readonly Database[]
 	readonly buckets: readonly Bucket[]
 	readonly domain: string | undefined
+	readonly www?: false
 	readonly healthPath: string
 	readonly approval: boolean
 }
 
 export type WorkerFileDeclaration = Omit<
 	WorkerDeclaration,
-	'domain' | 'approval'
+	'domain' | 'www' | 'approval'
 > & {
 	readonly environments: Readonly<
 		Partial<Record<DeployEnvironment, WorkerEnvironmentConfig>>
@@ -83,6 +85,7 @@ export type HetznerBucket = Bucket & { readonly hostname: string | undefined }
 export type HetznerEnvironmentConfig = {
 	readonly vps: string
 	readonly hostname: string
+	readonly www?: false
 	readonly services: readonly HetznerService[]
 	readonly buckets: readonly HetznerBucket[]
 	readonly variables: Readonly<Record<string, string>>
@@ -93,6 +96,7 @@ export type HetznerDeclaration = {
 	readonly kind: 'hetzner'
 	readonly vps: string
 	readonly hostname: string
+	readonly www?: false
 	readonly services: readonly HetznerService[]
 	readonly postgres: HetznerPostgres | undefined
 	readonly buckets: readonly HetznerBucket[]

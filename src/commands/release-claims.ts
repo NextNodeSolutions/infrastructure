@@ -19,6 +19,8 @@ import {
 } from '../domain/ownership.ts'
 import { refusal } from '../domain/refusal.ts'
 
+import { releaseWww } from './release-www.ts'
+
 import type { Account } from '../adapters/cloudflare-api.ts'
 import type { StateBackend } from '../adapters/cloudflare.ts'
 import type { WorkerDeclaration } from '../domain/declaration.ts'
@@ -93,6 +95,7 @@ async function refuseTaken(
 export type ClaimedWorker = {
 	readonly tags: readonly string[]
 	readonly backend: StateBackend
+	readonly finishWww: () => ReturnType<typeof releaseWww>
 	readonly isFirstHostnameAttachment: boolean
 	readonly retained: RetainedStores | undefined
 }
@@ -111,22 +114,29 @@ export async function claimWorker(
 		? await checkedExternalStores(account, backend, claim, tags)
 		: undefined
 	if (!externalOwner) await refuseTakeover(backend, claim, tags)
-	await reserveOwnership(
-		backend,
-		ownershipOf({
-			repositoryId: claim.repositoryId,
-			worker: deployable.name,
-			hostname: declaration.domain,
-			plan,
-		}),
-		declarationFile(deployable.directory),
-	)
+	const file = declarationFile(deployable.directory)
+	const ownership = ownershipOf({
+		repositoryId: claim.repositoryId,
+		worker: deployable.name,
+		hostname: declaration.domain,
+		plan,
+	})
+	await reserveOwnership(backend, ownership, file)
 	return {
 		tags: withOwner(
 			tags ?? [],
 			externalOwner ? `${externalOwner}/${repository}` : repository,
 		),
 		backend,
+		finishWww: () =>
+			releaseWww({
+				account,
+				backend,
+				owner: ownership.owner,
+				file,
+				apex: declaration.domain,
+				enabled: declaration.www !== false,
+			}),
 		isFirstHostnameAttachment,
 		retained,
 	}

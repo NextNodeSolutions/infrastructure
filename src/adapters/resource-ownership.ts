@@ -52,16 +52,8 @@ async function reserveName(
 			`The ownership store refused to reserve ${key} (HTTP ${written.status})`,
 		)
 	}
-	const existing = await request(backend, 'GET', key)
-	if (!isSuccess(existing)) {
-		throw new Error(
-			`The ownership store refused to read ${key} (HTTP ${existing.status})`,
-		)
-	}
-	const holder = decode.string(
-		fieldsOf(existing, 'ownership record'),
-		'owner',
-	)
+	const holder = await claimHolder(backend, key)
+	if (!holder) throw new Error(`The ownership claim for ${key} disappeared`)
 	if (holder === owner) return
 	throw refusal(
 		file,
@@ -69,16 +61,24 @@ async function reserveName(
 	)
 }
 
+export async function claimHolder(
+	backend: StateBackend,
+	key: string,
+): Promise<string | undefined> {
+	const reply = await request(backend, 'GET', key)
+	if (reply.status === NOT_FOUND) return undefined
+	if (!isSuccess(reply))
+		throw new Error(
+			`The ownership store refused to read ${key} (HTTP ${reply.status})`,
+		)
+	return decode.string(fieldsOf(reply, 'ownership record'), 'owner')
+}
+
 export async function isClaimed(
 	backend: StateBackend,
 	key: string,
 ): Promise<boolean> {
-	const reply = await request(backend, 'GET', key)
-	if (reply.status === NOT_FOUND) return false
-	if (isSuccess(reply)) return true
-	throw new Error(
-		`The ownership store refused to read ${key} (HTTP ${reply.status})`,
-	)
+	return Boolean(await claimHolder(backend, key))
 }
 
 export async function reserveOwnership(

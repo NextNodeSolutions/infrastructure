@@ -9,6 +9,7 @@ import {
 	decodeApproval,
 	decodeBinding,
 	decodeOptionalHostname,
+	decodeWww,
 	ENVIRONMENT_NAME,
 } from './nextnode-environments.ts'
 
@@ -128,11 +129,11 @@ function decodeEnvPlacement(
 	environment: DeployEnvironment,
 	defaultVps: string | undefined,
 	decoding: Decoding,
-): { readonly hostname: string; readonly vps: string } {
+): Pick<HetznerEnvironmentConfig, 'hostname' | 'vps' | 'www'> {
 	const { decode, refuse } = decoding
 	const allowedKeys = ENVIRONMENT_SPECS[environment].allowsApprovalOptOut
-		? ['domain', 'vps', 'vars', 'approval']
-		: ['domain', 'vps', 'vars']
+		? ['domain', 'www', 'vps', 'vars', 'approval']
+		: ['domain', 'www', 'vps', 'vars']
 	decode.onlyKeys(table, allowedKeys, `environments.${environment}`)
 	const hostname = decodeOptionalHostname(table, environment, decoding)
 	if (!hostname)
@@ -147,7 +148,11 @@ function decodeEnvPlacement(
 		throw refuse(
 			`set deploy.vps or environments.${environment}.vps to the VPS assignment ID`,
 		)
-	return { hostname, vps }
+	return {
+		hostname,
+		vps,
+		...decodeWww(table, `environments.${environment}`, decoding),
+	}
 }
 
 function decodeEnvBuckets(
@@ -173,12 +178,13 @@ export function decodeHetznerEnvironment(
 	readonly config: HetznerEnvironmentConfig
 	readonly hostnames: readonly string[]
 } {
-	const { hostname, vps } = decodeEnvPlacement(
+	const placement = decodeEnvPlacement(
 		table,
 		environment,
 		shared.defaultVps,
 		decoding,
 	)
+	const { hostname } = placement
 	const buckets = decodeEnvBuckets(shared.rawBuckets, hostname, decoding)
 	const services = servicesOf(
 		shared.serviceFields,
@@ -206,7 +212,7 @@ export function decodeHetznerEnvironment(
 	checkEnvironment(variables, services, decoding)
 	const approval = decodeApproval(table, environment, decoding)
 	return {
-		config: { vps, hostname, services, buckets, variables, approval },
+		config: { ...placement, services, buckets, variables, approval },
 		hostnames,
 	}
 }

@@ -292,6 +292,18 @@ gh api /repos/<owner>/<repo>/deployments --jq '.[] | {id, environment, sha, crea
 gh api /repos/<owner>/<repo>/deployments/<deployment-id>/statuses --jq '.[] | {state, description, environment_url, log_url}'
 ```
 
+## Redirecting `www` to the zone apex
+
+After a successful Worker or Hetzner application health check, Release configures the `www` address when the declared `domain` equals its Cloudflare zone name. Cloudflare returns HTTP 301 to the HTTPS apex with the request path and query string. The release reserves the `www` hostname in the existing R2 ownership store, then creates the Cloudflare Single Redirect before publishing the proxied, originless `www` DNS record. Releasing again reuses both resources. If DNS creation fails after the rule is created, the next release can complete it.
+
+The platform leaves existing `www` DNS records, wildcard DNS, a separate `www` zone, custom Worker domains, and claims held by a different deployable in place. It also skips provisioning if the zone already has another enabled Single Redirect, since Cloudflare uses the first match and that rule may cover `www`. It creates a missing phase ruleset or adds its own rule individually to the existing ruleset. An existing platform record or rule with unexpected settings requires operator review. Conflicts and Cloudflare errors appear as warnings and in the Release summary, and the healthy apex deployment succeeds. Resolve the specific conflict and run Release again to configure `www`.
+
+Setting `www = false` prevents provisioning and disables an already managed rule on the next release. Release keeps the DNS placeholder and hostname claim. An operator can remove the retained DNS record and reassign the claim if `www` needs to serve something else.
+
+For eligible zones, grant the Release Cloudflare token **Zone → Single Redirect → Edit**. The Rulesets API calls this permission **Dynamic URL Redirects Write**. This applies to the organization platform credential and to external repositories using their own Cloudflare token. Existing zone and DNS permissions are still required. [Cloudflare token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/#zone-permissions) · [Single Redirects API](https://developers.cloudflare.com/rules/url-forwarding/single-redirects/create-api/)
+
+For a canary release, use an authorized apex zone. Check HTTP and HTTPS requests to `www` with a nested path and a query string. Both should return `301` and the same HTTPS apex `Location`. Repeat the release to check for duplicate resources. Exercise an occupied `www` address and the opt-out on an owned redirect. The former should leave the existing address serving while the apex release succeeds. The opt-out should disable the owned rule and retain its DNS record.
+
 ## Setting up a repository
 
 ### Organization prerequisites

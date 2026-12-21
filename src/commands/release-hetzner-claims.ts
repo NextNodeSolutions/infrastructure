@@ -15,6 +15,8 @@ import {
 } from '../domain/ownership.ts'
 import { refusal } from '../domain/refusal.ts'
 
+import { releaseWww } from './release-www.ts'
+
 import type { Account } from '../adapters/cloudflare-api.ts'
 import type { StateBackend } from '../adapters/cloudflare.ts'
 import type { VpsAssignment } from '../domain/hetzner-assignment.ts'
@@ -30,6 +32,7 @@ export type Claims = {
 	readonly backend: StateBackend
 	readonly retained: RetainedStores
 	readonly existingRoutes: ReadonlyMap<string, string>
+	readonly finishWww: () => ReturnType<typeof releaseWww>
 }
 
 type Network = Pick<Claims, 'routes' | 'publicBuckets'>
@@ -97,7 +100,22 @@ export async function claimHetznerResources(
 	])
 	await reserveOwnership(backend, placement, file)
 	await reserveOwnership(backend, application, file)
-	return { ...network, owner, backend, existingRoutes, retained }
+	return {
+		...network,
+		owner,
+		backend,
+		existingRoutes,
+		retained,
+		finishWww: () =>
+			releaseWww({
+				account,
+				backend,
+				owner,
+				file,
+				apex: subject.declaration.hostname,
+				enabled: subject.declaration.www !== false,
+			}),
+	}
 }
 
 async function claimedRoutes(
