@@ -71,6 +71,7 @@ Worker keys use Wrangler's own names and semantics so the same file drives local
 | `[environments.staging]` `domain`, `vars`                   | Optional opt-in staging environment deployed via manual `workflow_dispatch` on `main` (`environment=staging`) under GitHub environment `staging`, with suffix `-staging`. Omit `domain` to serve on `workers.dev`.                                     |
 | `[environments.production]` `domain`, `vars`, `approval`    | Production environment (always enabled, bare name). `domain` is optional (omit to serve on `workers.dev`). `approval` defaults to `true` (deployed via manual `workflow_dispatch` on `main`); set `approval = false` to auto-deploy on push to `main`. |
 | `[deploy]` `health`                                         | Optional HTTP path starting with `/` probed after upload. Defaults to `/` when omitted.                                                                                                                                                                |
+| `[environments.<env>]` `www`                                | Set to `false` to opt out of the [automatic redirect](#www-redirects-for-zone-apexes).                                                                                                                                                                 |
 
 Constraints enforced on Worker files:
 
@@ -120,6 +121,10 @@ Use `[hetzner]` for a single service or `[hetzner.services.<name>]` for each ser
 Services reach each other by Compose service name and container port. The platform sets `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_<BINDING>` for services that request R2. Environment keys must be uppercase and unique within each service.
 
 Add `[hetzner.postgres]` for a PostgreSQL service with a persistent volume. Set `version = 18` or omit it. `backups` defaults to `true`, which enables WAL archiving, daily physical backups and daily logical dumps in a derived private R2 bucket. PostgreSQL has no public port. Services that request `postgres` get an application-role connection URL, and the PostgreSQL service alone receives the backup credentials.
+
+## `www` redirects for zone apexes
+
+Worker and Hetzner environments deployed on the apex of a Cloudflare zone automatically get an HTTP 301 from `www.<domain>` to `https://<domain>`. Both HTTP and HTTPS requests keep their path and query string. Set `www = false` in `[environments.<env>]` to opt out. Releases at a subdomain within a zone or on `workers.dev` have no managed `www` redirect. See the [release behavior and token scope](deployment.md#redirecting-www-to-the-zone-apex).
 
 ## Public URLs between applications
 

@@ -93,6 +93,17 @@ export function decodeOptionalHostname(
 	return domain
 }
 
+export function decodeWww(
+	table: Fields,
+	label: string,
+	{ decode, refuse }: Decoding,
+): { readonly www?: false } {
+	if (!('www' in table)) return {}
+	if (decode.boolean(table, 'www'))
+		throw refuse(`${label}.www only accepts false; omit it for the default`)
+	return { www: false }
+}
+
 export function decodeApproval(
 	table: Fields,
 	environment: DeployEnvironment,
@@ -121,9 +132,10 @@ function decodeWorkerEnvironmentEntry(
 ): WorkerEnvironmentConfig {
 	const { decode, refuse } = decoding
 	const allowedKeys = ENVIRONMENT_SPECS[environment].allowsApprovalOptOut
-		? ['domain', 'vars', 'approval']
-		: ['domain', 'vars']
-	decode.onlyKeys(table, allowedKeys, `environments.${environment}`)
+		? ['domain', 'www', 'vars', 'approval']
+		: ['domain', 'www', 'vars']
+	const label = `environments.${environment}`
+	decode.onlyKeys(table, allowedKeys, label)
 	const domain = decodeOptionalHostname(table, environment, decoding)
 	const envVars = decode.stringRecord(
 		table.vars ?? {},
@@ -137,6 +149,7 @@ function decodeWorkerEnvironmentEntry(
 	}
 	return {
 		domain,
+		...decodeWww(table, label, decoding),
 		variables: { ...rootVariables, ...envVars },
 		approval: decodeApproval(table, environment, decoding),
 	}

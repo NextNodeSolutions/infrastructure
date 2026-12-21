@@ -143,12 +143,12 @@ export async function releaseWorker(
 		declaration.secrets,
 		deployable.environment,
 	)
-	const { tags, backend, isFirstHostnameAttachment, retained } =
-		await claimWorker(
-			account,
-			{ repository, repositoryId, deployable, declaration, plan },
-			isExternal ? owner : undefined,
-		)
+	const claims = await claimWorker(
+		account,
+		{ repository, repositoryId, deployable, declaration, plan },
+		isExternal ? owner : undefined,
+	)
+	const { backend, retained } = claims
 	const provisioned = await provision(
 		{ project: repository, stack: deployable.name, backend },
 		plan,
@@ -166,15 +166,16 @@ export async function releaseWorker(
 		healthPath: declaration.healthPath,
 		restoredHealthPath: revision =>
 			restoredWorkerHealthPath(context, account, deployable, revision),
-		isFirstHostnameAttachment,
+		isFirstHostnameAttachment: claims.isFirstHostnameAttachment,
 		target: cloudflareWorkerTarget({ release, account, context, secrets }),
 	})
 	// Tag after health verification so a metadata failure cannot block rollback.
-	await tagWorker(account, deployable.name, tags)
+	await tagWorker(account, deployable.name, claims.tags)
+	const facts = releasedWorkerFacts(released, headSha, release)
 	return {
 		name: deployable.name,
 		url: released.url,
-		facts: releasedWorkerFacts(released, headSha, release),
+		facts: [...facts, ...(await claims.finishWww())],
 	}
 }
 

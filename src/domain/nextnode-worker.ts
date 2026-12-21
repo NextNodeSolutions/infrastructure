@@ -121,12 +121,7 @@ export function resolveWorker(
 	const target = file.environments[environment]
 	if (!target) return undefined
 	const { environments: _environments, ...shared } = file
-	return {
-		...shared,
-		variables: target.variables,
-		domain: target.domain,
-		approval: target.approval,
-	}
+	return { ...shared, ...target }
 }
 
 function refuseUnusableBindings(
