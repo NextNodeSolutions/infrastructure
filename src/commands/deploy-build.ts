@@ -2,7 +2,6 @@ import { basename, join } from 'node:path'
 
 import {
 	confinedPath,
-	copyDirectory,
 	emptyDirectory,
 	moveDirectory,
 	packedTarball,
@@ -15,47 +14,30 @@ import { inGroup, writeSummary } from '../adapters/github.ts'
 import { runInOrder, stream } from '../adapters/processes.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
-import { prepareWrangler } from '../adapters/wrangler.ts'
-import { ARTIFACT, imageArchive, migrationsOf } from '../domain/artifact.ts'
+import { ARTIFACT, imageArchive } from '../domain/artifact.ts'
 import { INSTALL } from '../domain/commands.ts'
 import {
 	buildImage,
-	bundle,
 	deployableBuild,
 	installProfileOf,
 	pack,
 } from '../domain/deploy-commands.ts'
-import {
-	renderBuilt,
-	renderFailure,
-	stagedWorker,
-} from '../domain/deploy-summary.ts'
+import { renderBuilt, renderFailure } from '../domain/deploy-summary.ts'
 import { declarationFile } from '../domain/deployable.ts'
 import { linksOf } from '../domain/links.ts'
 import { causeOf } from '../domain/refusal.ts'
-import { bundlingConfig } from '../domain/wrangler-config.ts'
 
 import {
 	artifactDirectory,
 	isNpmWorkflow,
 	requestedDeployable,
 } from './deploy-job.ts'
+import { buildWorkerProject, stageWorker } from './worker-job.ts'
 
-import type {
-	Declaration,
-	HetznerDeclaration,
-	WorkerDeclaration,
-} from '../domain/declaration.ts'
+import type { Declaration, HetznerDeclaration } from '../domain/declaration.ts'
 import type { Fact } from '../domain/deploy-summary.ts'
 import type { DeployEntry } from '../domain/deployable.ts'
-
-type Staging = {
-	readonly programRoot: string
-	readonly name: string
-	readonly directory: string
-	readonly file: string
-	readonly staged: string
-}
+import type { WorkerStaging } from './worker-job.ts'
 
 // The job that runs the project's code: its install, its build, its bundling. It holds no
 // credential, and what it leaves is plain files for the job that does.
@@ -113,10 +95,14 @@ async function buildProject(
 			const environment = buildEnvironment(
 				linksOf([subject, ...siblings], entry.environment),
 			)
-			await inGroup('Install dependencies', () =>
-				stream(INSTALL, project),
-			)
-			await runInOrder(commands, project, environment)
+			await buildWorkerProject({
+				project,
+				entry,
+				declaration: subject.declaration,
+				scripts: subject.manifest.scripts,
+				commands,
+				environment,
+			})
 			break
 		}
 		case 'package':
@@ -133,7 +119,7 @@ async function buildProject(
 }
 
 function stage(
-	staging: Staging,
+	staging: WorkerStaging,
 	declaration: Declaration,
 ): Promise<readonly Fact[]> {
 	switch (declaration.kind) {
@@ -149,7 +135,7 @@ function stage(
 }
 
 async function stageImages(
-	staging: Staging,
+	staging: WorkerStaging,
 	{ services }: HetznerDeclaration,
 ): Promise<readonly Fact[]> {
 	const { directory, file, staged } = staging
@@ -167,60 +153,10 @@ async function stageImages(
 	return services.map(({ name }) => ['Container image', `\`${name}\``])
 }
 
-async function stagePackage(staging: Staging): Promise<readonly Fact[]> {
+async function stagePackage(staging: WorkerStaging): Promise<readonly Fact[]> {
 	const destination = emptyDirectory(join(staging.staged, ARTIFACT.package))
 	await inGroup('Pack the package', () =>
 		stream(pack(destination), staging.directory),
 	)
 	return [['Tarball', `\`${basename(packedTarball(destination))}\``]]
-}
-
-async function stageWorker(
-	staging: Staging,
-	declaration: WorkerDeclaration,
-): Promise<readonly Fact[]> {
-	const { directory, file, staged } = staging
-	await bundleWorker(staging, declaration)
-	if (declaration.assets) {
-		copyDirectory(
-			confinedPath(directory, declaration.assets.directory, file),
-			join(staged, ARTIFACT.assets),
-		)
-	}
-	declaration.databases.forEach(database => {
-		if (!database.migrationsDirectory) return
-		copyDirectory(
-			confinedPath(directory, database.migrationsDirectory, file),
-			join(staged, migrationsOf(database.binding)),
-		)
-	})
-	return stagedWorker(declaration)
-}
-
-// Wrangler bundles without uploading: the release uploads these files as they are, so
-// the code that serves is the code this job built.
-async function bundleWorker(
-	staging: Staging,
-	declaration: WorkerDeclaration,
-): Promise<void> {
-	if (!declaration.main) return
-	const wrangler = prepareWrangler(
-		staging.programRoot,
-		bundlingConfig(
-			staging.name,
-			declaration,
-			confinedPath(staging.directory, declaration.main, staging.file),
-		),
-	)
-	await inGroup('Bundle the Worker', () =>
-		stream(
-			bundle(
-				wrangler.program,
-				wrangler.config,
-				join(staging.staged, ARTIFACT.bundle),
-			),
-			staging.directory,
-			wrangler.environment,
-		),
-	)
 }

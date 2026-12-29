@@ -2,17 +2,20 @@ import {
 	atAnyDepth,
 	fileAt,
 	hasChangesIn,
+	literalPath,
 	relationToHead,
 } from '../adapters/git.ts'
 import { lastDeployedCommit } from '../adapters/github-deployments.ts'
 import { hasVersion } from '../adapters/npm.ts'
 import { listWorkspace } from '../adapters/pnpm.ts'
 import { NEXTNODE_FILE } from '../domain/declaration.ts'
+import { publishesToNpm } from '../domain/deploy-commands.ts'
 import {
 	NEVER_DEPLOYED,
 	publicationVerdict,
 	verdictFor,
 } from '../domain/deploy-selection.ts'
+import { ROOT_DIRECTORY } from '../domain/directory.ts'
 import { decodeManifest, manifestFile } from '../domain/manifest.ts'
 import { changedSince, ROOT_FILES } from '../domain/selection.ts'
 import { publishedAs } from '../domain/subject.ts'
@@ -27,6 +30,12 @@ export type Evidence = {
 	readonly api: GitHub
 	readonly checkout: Checkout
 	readonly checkedOut: string
+	readonly rustWorkers: readonly RustWorkerSource[]
+}
+
+export type RustWorkerSource = {
+	readonly packageName: string
+	readonly inputPaths: readonly string[]
 }
 
 async function renamedApplication(
@@ -52,6 +61,7 @@ async function changesSince(
 	{ project, executor, toolchain }: Checkout,
 	deployed: string,
 	applications: readonly Subject[],
+	rustWorkers: readonly RustWorkerSource[],
 ): Promise<Changed> {
 	const reachesEverything =
 		executor === 'single' ||
@@ -62,17 +72,30 @@ async function changesSince(
 		)) ||
 		(await renamedApplication(applications, deployed, project))
 	if (reachesEverything) return 'everything'
-	const listing = await listWorkspace(
-		project,
-		toolchain.pnpmVersion,
-		changedSince(deployed),
-	)
-	return listing.map(listed => listed.name)
+	const [listing, rustChanged] = await Promise.all([
+		listWorkspace(project, toolchain.pnpmVersion, changedSince(deployed)),
+		Promise.all(
+			rustWorkers.map(async ({ packageName, inputPaths }) => {
+				const pathspecs = inputPaths.includes(ROOT_DIRECTORY)
+					? [ROOT_DIRECTORY]
+					: inputPaths.map(literalPath)
+				return (await hasChangesIn(deployed, pathspecs, project))
+					? [packageName]
+					: []
+			}),
+		),
+	])
+	return [
+		...new Set([
+			...listing.map(listed => listed.name),
+			...rustChanged.flat(),
+		]),
+	]
 }
 
 async function sinceOf(
 	deployed: string,
-	{ checkout, checkedOut }: Evidence,
+	{ checkout, checkedOut, rustWorkers }: Evidence,
 	applications: readonly Subject[],
 ): Promise<Since> {
 	const relation = await relationToHead(
@@ -83,7 +106,12 @@ async function sinceOf(
 	if (relation !== 'older') return { relation }
 	return {
 		relation,
-		changed: await changesSince(checkout, deployed, applications),
+		changed: await changesSince(
+			checkout,
+			deployed,
+			applications,
+			rustWorkers,
+		),
 	}
 }
 
@@ -144,7 +172,7 @@ export function planRows(
 	evidence: Evidence,
 ): Promise<readonly PlanRow[]> {
 	const applications = subjects.filter(
-		subject => subject.declaration.kind !== 'package',
+		subject => !publishesToNpm(subject.declaration.kind),
 	)
 	const sinceDeployed = oncePerCommit(
 		evidence,

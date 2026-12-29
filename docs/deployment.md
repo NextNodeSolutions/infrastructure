@@ -80,7 +80,7 @@ For a Worker or Hetzner application, the baseline is the most recent GitHub depl
 
 Because the pipeline keeps no separate release database, a failed, cancelled, or missed run self-heals on the next run. Independently of deployment records, both `deploy-verify` and `deploy-release` check that `event.headSha` is still the live default-branch tip (`refuseStale`) before requesting credentials, so an older run never overwrites a newer commit even if deployment records were deleted.
 
-A change reaches a workspace package when `pnpm --filter ...[<deployed>]` selects it (the package or any transitive dependency changed), or when any root file in `ROOT_FILES` ([src/domain/selection.ts](../src/domain/selection.ts)) changed. Changes to `nextnode.toml` also select workspace applications so linked addresses are refreshed. Single-package repositories are always reached. Unlike `Checks`, deployment selection ignores no files: Markdown and content files trigger deployment just like source code.
+A change reaches a workspace package when `pnpm --filter ...[<deployed>]` selects it (the package or any transitive dependency changed), or when any root file in `ROOT_FILES` ([src/domain/selection.ts](../src/domain/selection.ts)) changed. For a Rust Worker (`Cargo.toml` beside `nextnode.toml` defining a `cdylib` crate depending on `worker`), changes in the crate, its transitive Cargo path dependencies, or workspace Cargo and toolchain files also select it. Changes to `nextnode.toml` also select workspace applications so linked addresses are refreshed. Single-package repositories are always reached. Unlike `Checks`, deployment selection ignores no files: Markdown and content files trigger deployment just like source code.
 
 An npm package publishes once per version: a merge that does not change `package.json` `version` skips publication and states so in the summary.
 
@@ -110,10 +110,10 @@ sequenceDiagram
 
 Builds and releases run in parallel per deployable (`fail-fast: false`), so one deployable failing stops no other.
 
-Each `Build` job runs the deployable's `build` script through the detected executor (or skips it for a single-package repository without a `build` script), then stages plain outputs in a scratch directory under `RUNNER_TEMP`:
+Each `Build` job builds its deployable and stages plain outputs in a scratch directory under `RUNNER_TEMP`.
 
-- **Worker**: Wrangler dry-run bundle (`--dry-run --outdir`, with no Cloudflare credentials), declared `[assets]` directory, and each declared D1 `migrations_dir`. Every declared path must resolve inside the deployable directory after build, and asset/migration trees must contain only regular files and directories (copies use `dereference: false` so any link created during copy is preserved and refused by Release).
-- **npm package**: the single `.tgz` tarball written by `pnpm pack`.
+- **Worker**. Build runs the declared `build` script through the detected executor. For a Rust Worker, Build verifies that Cargo can resolve the committed lockfile and puts the matching, SHA-256-verified `worker-build` on `PATH`. If the Rust Worker declares no `build` script, Build runs `worker-build --release -- --locked` directly. Wrangler produces a dry-run bundle (`--dry-run --outdir`, with no Cloudflare credentials) alongside any declared `[assets]` directory and D1 `migrations_dir`. Every declared path must resolve inside the deployable directory after build, and asset and migration trees must contain only regular files and directories. Copies use `dereference: false` so Release can refuse any link created during the copy.
+- **npm package**. Build runs the declared `build` script through the detected executor and stages the single `.tgz` tarball written by `pnpm pack`.
 
 - **Hetzner**: one Linux AMD64 Docker image archive per declared service. Docker builds the archives in the credential-free build job. The release runs the pinned registry client in scratch space, publishes the archive to GHCR, retrieves it by digest and transfers it over Tailscale SSH for import on the VPS.
 
