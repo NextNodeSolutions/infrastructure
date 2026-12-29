@@ -93,6 +93,8 @@ export function fileAt(
 	return capture({ program: 'git', args: ['show', `${base}:${path}`] }, cwd)
 }
 
+// Blobless checkouts hold no promisor credentials: skip rename detection so git compares
+// tree entries without fetching deleted blobs.
 export async function hasChangesIn(
 	base: string,
 	paths: readonly string[],
@@ -101,7 +103,15 @@ export async function hasChangesIn(
 	const names = await capture(
 		{
 			program: 'git',
-			args: ['diff', '--name-only', base, 'HEAD', '--', ...paths],
+			args: [
+				'diff',
+				'--no-renames',
+				'--name-only',
+				base,
+				'HEAD',
+				'--',
+				...paths,
+			],
 		},
 		cwd,
 	)
