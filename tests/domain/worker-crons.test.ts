@@ -43,7 +43,7 @@ const schedules = [
 
 describe('Worker cron triggers', () => {
 	it.each<DeployEnvironment>(['production', 'dev'])(
-		'passes schedules to the %s release and omits them from bundling',
+		'keeps schedules for the %s release policy only',
 		environment => {
 			const release = releaseFor(
 				{
@@ -53,23 +53,27 @@ describe('Worker cron triggers', () => {
 				environment,
 			)
 			expect(release.declaration.crons).toEqual(schedules)
-			expect(releaseConfig(release).triggers).toEqual({
-				crons: schedules,
-			})
+			expect(releaseConfig(release)).not.toHaveProperty('triggers')
 			expect(
 				bundlingConfig('app', release.declaration, 'src/index.ts'),
 			).not.toHaveProperty('triggers')
 		},
 	)
 
-	it.each([{}, { triggers: {} }, { triggers: { crons: [] } }])(
-		'omits empty and absent schedules from release configuration (%j)',
+	it.each([{}, { triggers: {} }])(
+		'leaves omitted schedules unmanaged (%j)',
 		extra => {
 			const release = releaseFor(extra)
-			expect(release.declaration.crons).toEqual([])
+			expect(release.declaration.crons).toBeUndefined()
 			expect(releaseConfig(release)).not.toHaveProperty('triggers')
 		},
 	)
+
+	it('preserves an explicit clear without adding Wrangler triggers', () => {
+		const release = releaseFor({ triggers: { crons: [] } })
+		expect(release.declaration.crons).toEqual([])
+		expect(releaseConfig(release)).not.toHaveProperty('triggers')
+	})
 
 	it.each([
 		{
@@ -137,7 +141,7 @@ describe('Worker cron triggers', () => {
 					},
 					'nextnode.toml',
 				),
-			).toThrow(/no code for \[triggers\] to run/)
+			).toThrow(/\[triggers\] requires main/)
 		},
 	)
 })

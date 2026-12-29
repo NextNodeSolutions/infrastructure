@@ -193,14 +193,12 @@ function decodeCrons(
 	fields: Fields,
 	main: string | undefined,
 	{ decode, refuse }: Decoding,
-): readonly string[] {
+): WorkerDeclaration['crons'] {
 	const triggers = decode.optionalRecord(fields, 'triggers')
-	if (!triggers) return []
+	if (!triggers) return undefined
 	decode.onlyKeys(triggers, ['crons'], 'triggers')
-	if (!main)
-		throw refuse(
-			'a Worker of static assets has no code for [triggers] to run: add main or remove [triggers]',
-		)
+	if (!main) throw refuse('[triggers] requires main')
+	if (!('crons' in triggers)) return undefined
 	const crons = decode.strings(triggers, 'crons', 'triggers.crons')
 	if (crons.length > MAX_CRONS)
 		throw refuse(`triggers.crons accepts at most ${MAX_CRONS} schedules`)

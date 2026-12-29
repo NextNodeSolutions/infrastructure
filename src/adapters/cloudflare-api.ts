@@ -1,10 +1,16 @@
 import { decoder } from '../domain/decode.ts'
 
-import { fieldsOf, isSuccess, refusalFieldsOf, send } from './http.ts'
+import {
+	fieldsOf,
+	isSuccess,
+	NOT_FOUND,
+	refusalFieldsOf,
+	send,
+} from './http.ts'
 
 import type { Fields } from '../domain/decode.ts'
 import type { CloudflareCredentials } from '../domain/platform.ts'
-import type { Reply } from './http.ts'
+import type { Reply, Request } from './http.ts'
 
 const API = 'https://api.cloudflare.com/client/v4'
 
@@ -26,7 +32,7 @@ export function ask(
 	account: Account,
 	method: string,
 	path: string,
-	body?: Fields,
+	body?: Request['body'],
 ): Promise<Reply> {
 	return send({
 		method,
@@ -56,6 +62,21 @@ export function resultOf(reply: Reply, action: string, what: string): Fields {
 	return decode.record(fieldsOf(reply, 'Cloudflare').result, what)
 }
 
+export function workerScriptPath(account: Account, worker: string): string {
+	return `/accounts/${account.id}/workers/scripts/${encodeURIComponent(worker)}`
+}
+
+const WORKER_NOT_FOUND_CODE = 10007
+
+export function isWorkerNotFound(reply: Reply): boolean {
+	if (reply.status !== NOT_FOUND) return false
+	const errors = refusalFieldsOf(reply)?.errors
+	if (!Array.isArray(errors)) return false
+	return decode
+		.records({ errors }, 'errors')
+		.some(error => error.code === WORKER_NOT_FOUND_CODE)
+}
+
 export async function workerVersionMessage(
 	account: Account,
 	worker: string,
@@ -65,7 +86,7 @@ export async function workerVersionMessage(
 		await ask(
 			account,
 			'GET',
-			`/accounts/${account.id}/workers/scripts/${encodeURIComponent(worker)}/versions/${encodeURIComponent(version)}`,
+			`${workerScriptPath(account, worker)}/versions/${encodeURIComponent(version)}`,
 		),
 		`read version ${version} of ${worker}`,
 		'the Worker version',

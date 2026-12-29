@@ -11,7 +11,7 @@ export type Request = {
 	readonly method: string
 	readonly url: string
 	readonly headers: Readonly<Record<string, string>>
-	readonly body?: Fields | undefined
+	readonly body?: Fields | readonly Fields[] | undefined
 }
 
 type Content = Pick<RequestInit, 'headers' | 'body'>

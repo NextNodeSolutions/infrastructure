@@ -1,6 +1,7 @@
 import { inGroup, writeLog } from '../adapters/github.ts'
 import { checkHealth as probeHealth } from '../adapters/health.ts'
 import { causeOf } from '../domain/refusal.ts'
+import { releaseFailure } from '../domain/release-failure.ts'
 import {
 	formatRevision,
 	formatRevisionPlain,
@@ -9,13 +10,18 @@ import {
 	servesUploadedVersion,
 } from '../domain/release-policy.ts'
 
-import {
-	matchesAttempted,
-	rollbackAfterHealthFailure,
-} from './release-rollback.ts'
+import { matchesAttempted, rollbackRelease } from './release-rollback.ts'
+import { captureSchedules, reconcileSchedules } from './release-schedules.ts'
 
 import type { HealthCheckOptions } from '../adapters/health.ts'
-import type { HealthResult, ServingRevision } from '../domain/release-policy.ts'
+import type {
+	AttemptedRelease,
+	HealthResult,
+	ReleaseIssue,
+	ServingRevision,
+} from '../domain/release-policy.ts'
+import type { RollbackContext } from './release-rollback.ts'
+import type { ManagedSchedules, ScheduleSnapshot } from './release-schedules.ts'
 
 const CONFIRMATIONS_FIRST_DEPLOY = 1
 const CONFIRMATIONS_WITH_PREVIOUS = 2
@@ -28,6 +34,7 @@ export type DeployedRevision = {
 export type ReleaseTarget = {
 	readonly currentServing: () => Promise<ServingRevision | undefined>
 	readonly deploy: () => Promise<DeployedRevision>
+	readonly schedules?: ManagedSchedules
 	readonly restore: (
 		previous: ServingRevision,
 		reason: string,
@@ -54,6 +61,7 @@ export type ReleasedRevision = {
 	readonly deploymentId: string
 	readonly previousSummary: string
 	readonly healthStatus: number
+	readonly scheduleSummary: string | undefined
 }
 
 type HealthCheckPlan = {
@@ -139,18 +147,101 @@ async function confirmUploadedServes(
 	)
 }
 
+type ReleaseAttempt = Omit<RollbackContext, 'issue'>
+
+function rollback(
+	attempt: ReleaseAttempt,
+	issue: ReleaseIssue,
+): Promise<never> {
+	return inGroup('Automatic rollback', () =>
+		rollbackRelease({ ...attempt, issue }),
+	)
+}
+
+async function finalizeSchedules(
+	attempt: ReleaseAttempt,
+	schedules: ScheduleSnapshot,
+): Promise<string> {
+	const { target, attempted, previous } = attempt
+	const cron = await inGroup('Reconcile cron schedules', () =>
+		reconcileSchedules({
+			...schedules,
+			confirmActive: async () => {
+				await confirmUploadedServes(
+					target,
+					attempted.version,
+					attempted.deploymentId,
+				)
+			},
+		}),
+	)
+	if (cron.kind === 'verified') return cron.summary
+	const issue: ReleaseIssue = { kind: 'schedules', failure: cron }
+	if (cron.kind === 'rollback-safe') return rollback(attempt, issue)
+	throw releaseFailure({
+		kind: 'schedules-unverified',
+		attempted,
+		previous,
+		issue,
+	})
+}
+
+async function confirmRelease(
+	attempt: ReleaseAttempt,
+	healthStatus: number,
+	schedules: ScheduleSnapshot | undefined,
+): Promise<ReleasedRevision> {
+	const { target, attempted, previous } = attempt
+	const { url, version, deploymentId } = attempted
+	const active = await confirmUploadedServes(target, version, deploymentId)
+	const confirmed = {
+		...attempt,
+		attempted: { ...attempted, deploymentId: active.id },
+	}
+	return {
+		url,
+		version,
+		deploymentId: active.id,
+		previousSummary: previous
+			? formatRevision(previous)
+			: 'none (first deployment)',
+		healthStatus,
+		scheduleSummary:
+			schedules && (await finalizeSchedules(confirmed, schedules)),
+	}
+}
+
 export async function executeDirectRelease(
 	request: DirectReleaseRequest,
 ): Promise<ReleasedRevision> {
 	const checkHealth = request.checkHealth ?? probeHealth
-	const { target, commit, healthPath, isFirstHostnameAttachment } = request
-	const previous = await captureServing(target)
-	const deployed = await target.deploy()
-	const attemptedDeploymentId = await readUploadedDeployment(
+	const {
 		target,
-		deployed.version,
-	)
+		commit,
+		healthPath,
+		isFirstHostnameAttachment,
+		restoredHealthPath,
+	} = request
+	const previous = await captureServing(target)
+	const schedules = target.schedules && {
+		target: target.schedules,
+		previous: await captureSchedules(target.schedules, Boolean(previous)),
+	}
+	const deployed = await target.deploy()
 	const healthUrl = `${deployed.url}${healthPath}`
+	const attempted: AttemptedRelease = {
+		...deployed,
+		commit,
+		healthUrl,
+		deploymentId: await readUploadedDeployment(target, deployed.version),
+	}
+	const attempt = {
+		target,
+		previous,
+		checkHealth,
+		attempted,
+		restoredHealthPath,
+	}
 	const health = await verifyDeploymentHealth(
 		{
 			healthUrl,
@@ -159,33 +250,6 @@ export async function executeDirectRelease(
 		},
 		checkHealth,
 	)
-	if (!health.ok) {
-		return inGroup('Automatic rollback', () =>
-			rollbackAfterHealthFailure({
-				target,
-				checkHealth,
-				previous,
-				deployed,
-				attemptedDeploymentId,
-				commit,
-				healthUrl,
-				healthFailure: health.failure,
-				restoredHealthPath: request.restoredHealthPath,
-			}),
-		)
-	}
-	const active = await confirmUploadedServes(
-		target,
-		deployed.version,
-		attemptedDeploymentId,
-	)
-	return {
-		url: deployed.url,
-		version: deployed.version,
-		deploymentId: active.id,
-		previousSummary: previous
-			? formatRevision(previous)
-			: 'none (first deployment)',
-		healthStatus: health.status,
-	}
+	if (health.ok) return confirmRelease(attempt, health.status, schedules)
+	return rollback(attempt, { kind: 'health', failure: health.failure })
 }

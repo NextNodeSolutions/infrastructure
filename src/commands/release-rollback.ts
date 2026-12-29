@@ -13,14 +13,10 @@ import {
 
 import type {
 	AttemptedRelease,
-	HealthFailure,
+	ReleaseIssue,
 	ServingRevision,
 } from '../domain/release-policy.ts'
-import type {
-	DeployedRevision,
-	HealthProbe,
-	ReleaseTarget,
-} from './release-policy.ts'
+import type { HealthProbe, ReleaseTarget } from './release-policy.ts'
 
 const CONFIRMATIONS_AFTER_ROLLBACK = 2
 
@@ -28,20 +24,13 @@ export type RollbackContext = {
 	readonly target: ReleaseTarget
 	readonly checkHealth: HealthProbe
 	readonly previous: ServingRevision | undefined
-	readonly deployed: DeployedRevision
-	readonly attemptedDeploymentId: string | undefined
-	readonly commit: string
-	readonly healthUrl: string
-	readonly healthFailure: HealthFailure
+	readonly attempted: AttemptedRelease
+	readonly issue: ReleaseIssue
 	readonly restoredHealthPath: (revision: ServingRevision) => Promise<string>
 }
 
 type ContextWithPrevious = Omit<RollbackContext, 'previous'> & {
 	readonly previous: ServingRevision
-}
-
-type VerifiedRollbackContext = ContextWithPrevious & {
-	readonly attempted: AttemptedRelease
 }
 
 export function matchesAttempted(
@@ -55,8 +44,8 @@ export function matchesAttempted(
 
 async function confirmFailedRevisionServes(
 	context: ContextWithPrevious,
-	baseAttempted: AttemptedRelease,
 ): Promise<AttemptedRelease> {
+	const { attempted, issue, previous } = context
 	let active: ServingRevision | undefined
 	try {
 		active = await context.target.currentServing()
@@ -65,41 +54,37 @@ async function confirmFailedRevisionServes(
 		writeLog(restoreError)
 		throw releaseFailure({
 			kind: 'restore-failed',
-			previous: context.previous,
-			attempted: baseAttempted,
-			healthFailure: context.healthFailure,
+			previous,
+			attempted,
+			issue,
 			restoreError,
 		})
 	}
 	writeLog(
 		active
-			? `Active deployment after failed health check: ${formatRevisionPlain(active)}`
-			: 'No active deployment found after failed health check',
+			? `Active deployment before rollback: ${formatRevisionPlain(active)}`
+			: 'No active deployment found before rollback',
 	)
 	if (
 		!active ||
-		!matchesAttempted(
-			active,
-			context.deployed.version,
-			context.attemptedDeploymentId,
-		)
+		!matchesAttempted(active, attempted.version, attempted.deploymentId)
 	) {
 		writeLog(
-			`Active deployment does not match failed upload ${context.deployed.version}; aborting rollback`,
+			`Active deployment does not match failed upload ${attempted.version}; aborting rollback`,
 		)
 		throw releaseFailure({
 			kind: 'drifted',
-			previous: context.previous,
-			attempted: baseAttempted,
+			previous,
+			attempted,
 			observed: active,
-			healthFailure: context.healthFailure,
+			issue,
 		})
 	}
-	return { ...baseAttempted, deploymentId: active.id }
+	return { ...attempted, deploymentId: active.id }
 }
 
 async function verifyRestoredRevision(
-	context: VerifiedRollbackContext,
+	context: ContextWithPrevious,
 	restoredId: string,
 ): Promise<ServingRevision> {
 	let verified: ServingRevision | undefined
@@ -112,7 +97,7 @@ async function verifyRestoredRevision(
 			kind: 'restore-failed',
 			previous: context.previous,
 			attempted: context.attempted,
-			healthFailure: context.healthFailure,
+			issue: context.issue,
 			restoreError,
 		})
 	}
@@ -132,25 +117,24 @@ async function verifyRestoredRevision(
 			attempted: context.attempted,
 			restoredId,
 			observed: verified,
-			healthFailure: context.healthFailure,
+			issue: context.issue,
 		})
 	}
 	return verified
 }
 
 async function restoreAndVerifyActive(
-	context: VerifiedRollbackContext,
+	context: ContextWithPrevious,
 ): Promise<ServingRevision> {
-	const { target, previous, attempted, commit, deployed, healthFailure } =
-		context
+	const { target, previous, attempted, issue } = context
 	writeLog(
-		`Confirmed failed version ${deployed.version} is serving (${attempted.deploymentId}); restoring ${formatDistributionPlain(previous.distribution)} from ${previous.id}`,
+		`Confirmed failed version ${attempted.version} is serving (${attempted.deploymentId}); restoring ${formatDistributionPlain(previous.distribution)} from ${previous.id}`,
 	)
 	let restoredId: string
 	try {
 		restoredId = await target.restore(
 			previous,
-			rollbackMessage(commit, deployed.version),
+			rollbackMessage(attempted.commit, attempted.version, issue.kind),
 		)
 	} catch (error: unknown) {
 		const restoreError = causeOf(error)
@@ -159,7 +143,7 @@ async function restoreAndVerifyActive(
 			kind: 'restore-failed',
 			previous,
 			attempted,
-			healthFailure,
+			issue,
 			restoreError,
 		})
 	}
@@ -168,7 +152,7 @@ async function restoreAndVerifyActive(
 }
 
 async function verifyRestoredHealth(
-	context: VerifiedRollbackContext,
+	context: ContextWithPrevious,
 	verified: ServingRevision,
 ): Promise<never> {
 	const path = await context
@@ -181,11 +165,11 @@ async function verifyRestoredHealth(
 				previous: context.previous,
 				attempted: context.attempted,
 				restored: verified,
-				healthFailure: context.healthFailure,
+				issue: context.issue,
 				reason,
 			})
 		})
-	const restoredHealthUrl = `${context.deployed.url}${path}`
+	const restoredHealthUrl = `${context.attempted.url}${path}`
 	writeLog(
 		`Probing restored deployment at ${restoredHealthUrl} (${HEALTH_BUDGET_MS / MS_PER_SECOND}s budget)`,
 	)
@@ -199,7 +183,7 @@ async function verifyRestoredHealth(
 			previous: context.previous,
 			attempted: context.attempted,
 			restored: verified,
-			healthFailure: context.healthFailure,
+			issue: context.issue,
 			recoveryHealthFailure: recovery.failure,
 		})
 	}
@@ -211,44 +195,28 @@ async function verifyRestoredHealth(
 		previous: context.previous,
 		attempted: context.attempted,
 		restored: verified,
-		healthFailure: context.healthFailure,
+		issue: context.issue,
 		restoredHealthUrl,
 		restoredStatus: recovery.status,
 	})
 }
 
-export async function rollbackAfterHealthFailure(
+export async function rollbackRelease(
 	context: RollbackContext,
 ): Promise<never> {
-	const baseAttempted: AttemptedRelease = {
-		commit: context.commit,
-		url: context.deployed.url,
-		healthUrl: context.healthUrl,
-		version: context.deployed.version,
-		deploymentId: context.attemptedDeploymentId,
-	}
 	if (!context.previous) {
 		writeLog(
-			`No previous deployment captured before upload; skipping rollback for ${context.deployed.version}`,
+			`No previous deployment captured before upload; skipping rollback for ${context.attempted.version}`,
 		)
 		throw releaseFailure({
 			kind: 'no-previous',
-			attempted: baseAttempted,
-			healthFailure: context.healthFailure,
+			attempted: context.attempted,
+			issue: context.issue,
 		})
 	}
-	const withPrevious: ContextWithPrevious = {
-		...context,
-		previous: context.previous,
-	}
-	const attempted = await confirmFailedRevisionServes(
-		withPrevious,
-		baseAttempted,
-	)
-	const verifiedContext: VerifiedRollbackContext = {
-		...withPrevious,
-		attempted,
-	}
-	const verified = await restoreAndVerifyActive(verifiedContext)
-	return verifyRestoredHealth(verifiedContext, verified)
+	const withPrevious = { ...context, previous: context.previous }
+	const attempted = await confirmFailedRevisionServes(withPrevious)
+	const confirmed = { ...withPrevious, attempted }
+	const verified = await restoreAndVerifyActive(confirmed)
+	return verifyRestoredHealth(confirmed, verified)
 }

@@ -153,6 +153,9 @@ sequenceDiagram
         R->>C: create missing stores (or re-import retained ones) through Pulumi
     end
     R->>C: capture active Worker deployment and traffic distribution
+    opt file declares crons, including an explicit empty list
+        R->>C: capture current cron schedules
+    end
     opt a D1 database declares migrations_dir
         R->>C: apply pending remote D1 migrations
     end
@@ -161,7 +164,10 @@ sequenceDiagram
         R->>W: probe health path
     end
     alt healthy and active deployment matches uploaded version
-        R->>C: tag Worker with nextnode:repository=<repo>
+        opt file declares crons
+            R->>C: verify and reconcile cron schedules
+        end
+        R->>C: tag Worker after successful reconciliation
     else unhealthy and a previous deployment existed
         R->>C: confirm failed uploaded version is still actively serving
         R->>C: restore exact previous version(s) and traffic split (forced when the release uploaded secrets)
@@ -182,7 +188,11 @@ Renaming a repository or workspace package derives new deployable and store name
 
 Names listed under `[secrets]` `required` are read from the repository's own vault with the application identity described under [Releasing a Hetzner application](#releasing-a-hetzner-application). The values reach Wrangler as a JSON file in its scratch directory, readable by the runner user alone and removed after the upload, and the upload stores them as secret bindings of the Worker. A name the vault does not hold fails the release before anything changes in Cloudflare. Removing a name from the declaration leaves its binding on the Worker.
 
-A Worker release is healthy when the health path answers with any HTTP status below `400` (redirects included, `redirect: 'manual'`, `cache-control: no-cache`) within its configured budget ([src/domain/release-policy.ts](../src/domain/release-policy.ts)): a short standard budget for normal releases, extended only on first custom-hostname attachment to allow certificate issuance. Replacing an existing deployment requires consecutive healthy responses so stale edge responses cannot produce a false positive. After health succeeds, the release reads back Cloudflare's active deployment to confirm the uploaded version is still serving before applying the repository tag and recording GitHub deployment `success`.
+A Worker release is healthy when the health path answers with any HTTP status below `400` (redirects included, `redirect: 'manual'`, `cache-control: no-cache`) within its configured budget ([src/domain/release-policy.ts](../src/domain/release-policy.ts)): a short standard budget for normal releases, extended only on first custom-hostname attachment to allow certificate issuance. Replacing an existing deployment requires consecutive healthy responses so stale edge responses cannot produce a false positive. After health succeeds, the release reads back Cloudflare's active deployment to confirm the uploaded version is still serving. It then reconciles declared schedules, applies the repository tag, and records GitHub deployment `success`.
+
+When `[triggers].crons` is declared, [the release policy](../src/commands/release-schedules.ts) captures the actual schedule list before uploading the Worker. After health and active-version verification, it checks the observed list against that snapshot and uses Cloudflare's [script schedules API](https://developers.cloudflare.com/api/workers/scripts/schedules/methods/update/) to replace or clear the list when needed. It verifies the result by reading it back. An omitted `crons` key leaves schedules unmanaged and makes zero schedule API calls. Configuration read-back confirms the API's schedule state. Cron invocation and cancellation propagate separately, so a candidate must tolerate previously active schedules during cutover. [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+
+A failed HTTP health check leaves schedules untouched. If a schedule write or verification fails, the release checks the active deployment and reads schedules again. If the previous list still matches, the version can roll back. If the current list matches the attempted write, it restores the captured list and verifies it before attempting version rollback. Unexpected deployment or schedule drift, or an unverified schedule restore, stops automatic rollback. The failed summary reports the schedule outcome and directs the operator to inspect the live deployment and schedules. The deployment and schedule APIs are separate, so the checks cannot prevent edits from a concurrent dashboard operation between requests.
 
 If health fails, [src/commands/release-rollback.ts](../src/commands/release-rollback.ts) runs automatic rollback under the same workflow concurrency lock: it confirms the failed upload is still the active deployment, restores the exact captured previous version(s) and traffic split via Cloudflare's Workers Deployments API, reads back Cloudflare's active deployment to verify the restored ID and traffic split, and probes the restored versions' declared health path for consecutive healthy responses. Release reads the commit recorded in each restored Cloudflare version's message and decodes that commit's declaration through the GitHub API. If it cannot identify a common path for the restored versions, it reports the restored traffic split with health unverified. Cloudflare refuses to restore a version whose secrets have changed since, and a Worker upload keeps every secret it is not given, so the restore is forced exactly when the release uploaded secrets: the previous version then serves again with the secret values it served with before the release, including a value the release meant to rotate. The GitHub run and deployment record always remain `failure` (keeping the last successful commit as baseline), and applied D1 migrations are never reverted.
 
@@ -271,7 +281,7 @@ Check the Release job summary (exact outcome specs live in [src/domain/release-f
 Every job writes a GitHub step summary:
 
 - `Discover` and `Plan` list every deployable, whether it deploys, why, and the program commit revision.
-- Successful `Release` summaries report the address, commit, version, deployment ID, previous deployment, health status, and bound stores (for Workers) or package, npm page, dist-tag, commit, and provenance link/status (for packages).
+- Successful `Release` summaries report the address, commit, version, deployment ID, previous deployment, health status, bound stores, and the outcome for declared cron schedules (for Workers) or package, npm page, dist-tag, commit, and provenance link/status (for packages).
 - Failed `Release` summaries report the cause, rollback facts and deployment IDs when triggered, and the next action.
 - Each deployable's GitHub environment links directly to the live URL and the run.
 

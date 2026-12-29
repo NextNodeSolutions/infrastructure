@@ -5,6 +5,7 @@ import type { Fact } from './deploy-summary.ts'
 import type {
 	AttemptedRelease,
 	HealthFailure,
+	ReleaseIssue,
 	RollbackOutcome,
 	ServingRevision,
 } from './release-policy.ts'
@@ -42,9 +43,18 @@ function healthFailureFact(failure: HealthFailure): string {
 	return `\`${failure.url}\` did not answer below 400 within ${failure.budgetSeconds}s (last answer: ${failure.lastAnswer})`
 }
 
+function issueFacts(issue: ReleaseIssue): readonly Fact[] {
+	if (issue.kind === 'health')
+		return [['Health failure', healthFailureFact(issue.failure)]]
+	return [
+		['Cron schedule failure', issue.failure.reason],
+		['Cron schedule recovery', issue.failure.recovery],
+	]
+}
+
 function baseFacts(
 	attempted: AttemptedRelease,
-	healthFailure: HealthFailure,
+	issue: ReleaseIssue,
 ): readonly Fact[] {
 	const deployment: readonly Fact[] = attempted.deploymentId
 		? [['Attempted deployment', `\`${attempted.deploymentId}\``]]
@@ -54,7 +64,7 @@ function baseFacts(
 		['Commit', `\`${short(attempted.commit)}\``],
 		['Attempted version', `\`${attempted.version}\``],
 		...deployment,
-		['Health failure', healthFailureFact(healthFailure)],
+		...issueFacts(issue),
 	]
 }
 
@@ -76,6 +86,26 @@ function noPreviousSpec(): FailureSpec {
 			],
 		],
 		next: 'This was the first deployment with no previous version to restore, so the uploaded version remains deployed. Fix the cause and merge the fix.',
+	}
+}
+
+function schedulesUnverifiedSpec(
+	previous: ServingRevision | undefined,
+): FailureSpec {
+	return {
+		summary:
+			'automatic version rollback skipped because cron schedules could not be verified against the captured state',
+		extraFacts: [
+			[
+				'Previous deployment',
+				previous ? formatRevision(previous) : 'none (first deployment)',
+			],
+			[
+				'Rollback',
+				'Skipped: cron schedule state could not be confirmed safe for restore',
+			],
+		],
+		next: 'Inspect the active Cloudflare deployment and its cron schedules before deciding whether to restore either. GitHub keeps the last successful deployment as its baseline.',
 	}
 }
 
@@ -182,6 +212,8 @@ function specOf(outcome: RollbackOutcome): FailureSpec {
 	switch (outcome.kind) {
 		case 'no-previous':
 			return noPreviousSpec()
+		case 'schedules-unverified':
+			return schedulesUnverifiedSpec(outcome.previous)
 		case 'drifted':
 			return driftedSpec(outcome)
 		case 'restore-failed':
@@ -202,13 +234,16 @@ function specOf(outcome: RollbackOutcome): FailureSpec {
 }
 
 export function releaseFailure(outcome: RollbackOutcome): ReleaseFailure {
-	const { attempted, healthFailure } = outcome
+	const { attempted, issue } = outcome
 	const spec = specOf(outcome)
-	const message = `Health check failed for ${attempted.version} (${healthFailureSummary(healthFailure)}); ${spec.summary}`
+	const failure =
+		issue.kind === 'health'
+			? `Health check failed for ${attempted.version} (${healthFailureSummary(issue.failure)})`
+			: `Cron schedule reconciliation failed for ${attempted.version}: ${issue.failure.reason}`
 	return new ReleaseFailure(
-		message,
+		`${failure}; ${spec.summary}`,
 		outcome,
-		[...baseFacts(attempted, healthFailure), ...spec.extraFacts],
+		[...baseFacts(attempted, issue), ...spec.extraFacts],
 		spec.next,
 	)
 }
