@@ -27,6 +27,7 @@ export const WORKER_KEYS = [
 	'compatibility_flags',
 	'assets',
 	'cache',
+	'triggers',
 	'vars',
 	'secrets',
 	'd1_databases',
@@ -41,6 +42,10 @@ const ASSET_OPTIONS = [
 ] as const
 const DEFAULT_HEALTH_PATH = '/'
 const COMPATIBILITY_DATE = /^\d{4}-\d{2}-\d{2}$/
+const MAX_CRONS = 5
+const CRON_ITEM = String.raw`(?:\*|\d+(?:-\d+)?)(?:/[1-9]\d*)?`
+const CRON_FIELD = `${CRON_ITEM}(?:,${CRON_ITEM})*`
+const CRON_EXPRESSION = new RegExp(`^${CRON_FIELD}(?: ${CRON_FIELD}){4}$`)
 
 type WorkerCore = {
 	readonly main: string | undefined
@@ -100,6 +105,7 @@ export function decodeWorker(
 		compatibilityFlags: decode.strings(fields, 'compatibility_flags'),
 		assets,
 		cache,
+		crons: decodeCrons(fields, main, decoding),
 		variables,
 		secrets,
 		databases,
@@ -181,6 +187,31 @@ function decodeCache(fields: Fields, { decode }: Decoding): Cache | undefined {
 	if (!cache) return undefined
 	decode.onlyKeys(cache, ['enabled'], 'cache')
 	return { enabled: decode.boolean(cache, 'enabled') }
+}
+
+function decodeCrons(
+	fields: Fields,
+	main: string | undefined,
+	{ decode, refuse }: Decoding,
+): readonly string[] {
+	const triggers = decode.optionalRecord(fields, 'triggers')
+	if (!triggers) return []
+	decode.onlyKeys(triggers, ['crons'], 'triggers')
+	if (!main)
+		throw refuse(
+			'a Worker of static assets has no code for [triggers] to run: add main or remove [triggers]',
+		)
+	const crons = decode.strings(triggers, 'crons', 'triggers.crons')
+	if (crons.length > MAX_CRONS)
+		throw refuse(`triggers.crons accepts at most ${MAX_CRONS} schedules`)
+	const normalized = crons.map(cron => cron.replaceAll(/[ \t]+/g, ' '))
+	if (normalized.some(cron => !CRON_EXPRESSION.test(cron)))
+		throw refuse(
+			'triggers.crons must list single-line cron expressions with five numeric or wildcard fields',
+		)
+	if (new Set(normalized).size !== normalized.length)
+		throw refuse('triggers.crons must not contain duplicate schedules')
+	return normalized
 }
 
 function decodeDatabase(entry: Fields, decoding: Decoding): Database {

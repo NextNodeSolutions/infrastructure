@@ -39,6 +39,9 @@ export function releaseConfig(release: Release): WranglerConfig {
 		...script(release),
 		...assets(release),
 		...cache(release),
+		...(declaration.crons.length > 0 && {
+			triggers: { crons: declaration.crons },
+		}),
 		vars: declaration.variables,
 		d1_databases: databases(release),
 		r2_buckets: release.plan.buckets.map(bucket => ({

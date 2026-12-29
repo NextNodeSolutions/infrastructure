@@ -400,6 +400,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			compatibilityFlags: [],
 			assets: { directory: 'dist', options: {} },
 			cache: undefined,
+			crons: [],
 			variables: {},
 			secrets: [],
 			databases: [
@@ -427,6 +428,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			compatibilityFlags: [],
 			assets: { directory: 'dist', options: {} },
 			cache: undefined,
+			crons: [],
 			variables: {},
 			secrets: [],
 			databases: [],
@@ -444,6 +446,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			compatibilityFlags: [],
 			assets: undefined,
 			cache: undefined,
+			crons: [],
 			variables: {},
 			secrets: [],
 			databases: [],
