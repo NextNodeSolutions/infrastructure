@@ -70,7 +70,6 @@ describe('App-Vault Broker endpoint', () => {
 		expect(
 			appVaultBrokerEndpoint({
 				...runningTailnet,
-				magicDnsSuffix: 'example.ts.net',
 				peerHostnames: ['OPS.EXAMPLE.TS.NET.'],
 			}),
 		).toStrictEqual(brokerEndpoint)
@@ -104,60 +103,47 @@ describe('App-Vault Broker endpoint', () => {
 	it.each([
 		{
 			reason: 'the MagicDNS suffix contains an invalid DNS label',
-			status: {
-				magicDnsSuffix: 'bad label.ts.net',
-				peerHostnames: ['ops.bad label.ts.net'],
-			},
+			suffix: 'bad label.ts.net',
 		},
 		{
 			reason: 'the MagicDNS suffix has a leading hyphen',
-			status: {
-				magicDnsSuffix: '-example.ts.net',
-				peerHostnames: ['ops.-example.ts.net'],
-			},
+			suffix: '-example.ts.net',
 		},
 		{
 			reason: 'the MagicDNS suffix has a trailing hyphen',
-			status: {
-				magicDnsSuffix: 'example-.ts.net',
-				peerHostnames: ['ops.example-.ts.net'],
-			},
+			suffix: 'example-.ts.net',
 		},
 		{
 			reason: 'the MagicDNS suffix label exceeds 63 characters',
-			status: {
-				magicDnsSuffix: `${'a'.repeat(64)}.ts.net`,
-				peerHostnames: [`ops.${'a'.repeat(64)}.ts.net`],
-			},
+			suffix: `${'a'.repeat(64)}.ts.net`,
 		},
 		{
 			reason: 'the MagicDNS suffix has an extra subdomain level',
-			status: {
-				magicDnsSuffix: 'sub.example.ts.net',
-				peerHostnames: ['ops.sub.example.ts.net'],
-			},
+			suffix: 'sub.example.ts.net',
 		},
 		{
 			reason: 'the MagicDNS suffix is outside ts.net',
-			status: {
-				magicDnsSuffix: 'example.net',
-				peerHostnames: ['ops.example.net'],
-			},
+			suffix: 'example.net',
 		},
 		{
 			reason: 'the MagicDNS suffix mimics ts.net without a dot',
-			status: {
-				magicDnsSuffix: 'example.tsXnet',
-				peerHostnames: ['ops.example.tsXnet'],
-			},
+			suffix: 'example.tsXnet',
 		},
 		{
 			reason: 'the MagicDNS suffix has trailing content after ts.net',
-			status: {
-				magicDnsSuffix: 'example.ts.net.evil',
-				peerHostnames: ['ops.example.ts.net.evil'],
-			},
+			suffix: 'example.ts.net.evil',
 		},
+	])('refuses when $reason even with a matching live peer', ({ suffix }) => {
+		expect(() =>
+			appVaultBrokerEndpoint({
+				...runningTailnet,
+				magicDnsSuffix: suffix,
+				peerHostnames: [`ops.${suffix}`],
+			}),
+		).toThrow(/application vault broker.*peer/i)
+	})
+
+	it.each([
 		{
 			reason: 'the MagicDNS suffix has multiple trailing dots',
 			status: {
@@ -268,8 +254,7 @@ describe('App-Vault Broker secret replies', () => {
 	})
 
 	it('refuses inherited prototype properties instead of own secrets', () => {
-		const inherited: Record<string, unknown> = {}
-		Object.setPrototypeOf(inherited, { API_KEY: 'inherited' })
+		const inherited: unknown = Object.create({ API_KEY: 'inherited' })
 
 		expect(() =>
 			decodeAppVaultBrokerSecrets({ secrets: inherited }, ['API_KEY']),
