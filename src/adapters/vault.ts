@@ -5,19 +5,20 @@ import {
 	APP_VAULT_VARIABLES,
 	decodeVaultConfig,
 	HETZNER_SECRETS,
+	isExternalOwner,
 	PLATFORM_SECRETS,
 	refuseUntrustedTailnetHost,
 	releaseCredentialMode,
 	VAULT_VARIABLES,
 } from '../domain/platform.ts'
 
+import { brokerAppSecrets } from './app-vault-broker.ts'
 import { takeOptionalVariable } from './environment.ts'
 import { takeDirectCredentials } from './github-release-secrets.ts'
 import { maskSecret } from './github.ts'
 import { fieldsOf, isSuccess, messageOf, send } from './http.ts'
 import { identityToken } from './run-identity.ts'
-import { readTailnetStatus } from './tailscale.ts'
-import { until } from './wait.ts'
+import { readTailnetStatus, sendOverTailnet } from './tailscale.ts'
 
 import type { DeployEnvironment } from '../domain/environment.ts'
 import type {
@@ -28,12 +29,9 @@ import type {
 	VaultConfig,
 } from '../domain/platform.ts'
 import type { ReleaseCredentials } from './github-release-secrets.ts'
-import type { Reply } from './http.ts'
 import type { RunIdentity } from './run-identity.ts'
 
 const decode = decoder(message => new Error(`The vault: ${message}`))
-// A newly connected Tailscale node can take a few seconds to become visible to peers.
-const REACH_PATIENCE = { everyMs: 2000, forMs: 60_000 }
 
 function takeVaultConfig(): RawVaultConfig {
 	const url = takeOptionalVariable(VAULT_VARIABLES.url)
@@ -45,42 +43,20 @@ function takeVaultConfig(): RawVaultConfig {
 	}
 }
 
-async function sendLogin(
-	vault: VaultConfig,
-	runIdentityToken: string,
-): Promise<Reply> {
-	let lastFailure: unknown
-	const answered = await until(async () => {
-		try {
-			const reply = await send({
-				method: 'POST',
-				url: `${vault.api}/v1/auth/oidc-auth/login`,
-				headers: {},
-				body: { identityId: vault.identity, jwt: runIdentityToken },
-			})
-			return { reply }
-		} catch (failure: unknown) {
-			lastFailure = failure
-			return undefined
-		}
-	}, REACH_PATIENCE)
-	if (answered) return answered.reply
-	const reason =
-		lastFailure instanceof Error
-			? lastFailure.message
-			: 'the vault did not answer'
-	throw new Error(
-		`The vault could not be reached over the tailnet: ${reason}`,
-		{ cause: lastFailure },
-	)
-}
-
 // The vault admits only the trusted Deploy workflow through GitHub OIDC claims.
 async function login(
 	vault: VaultConfig,
 	runIdentityToken: string,
 ): Promise<string> {
-	const reply = await sendLogin(vault, runIdentityToken)
+	const reply = await sendOverTailnet(
+		{
+			method: 'POST',
+			url: `${vault.api}/v1/auth/oidc-auth/login`,
+			headers: {},
+			body: { identityId: vault.identity, jwt: runIdentityToken },
+		},
+		'The vault',
+	)
 	if (!isSuccess(reply)) {
 		throw new Error(
 			`The vault admitted no login from this run (HTTP ${reply.status}): ${messageOf(reply)}. Check the repository, workflow, branch, environment and event admission`,
@@ -259,6 +235,12 @@ export function takeReleaseCredentials(
 		provisioning: () => provisioningCredentials(identity, vault),
 		hetzner: () => hetznerCredentials(identity, vault),
 		application: (names, environment) =>
-			appSecrets({ identity, vault, appVault }, names, environment),
+			isExternalOwner(owner)
+				? appSecrets({ identity, vault, appVault }, names, environment)
+				: brokerAppSecrets(
+						{ identity, platform: vault },
+						names,
+						environment,
+					),
 	}
 }
