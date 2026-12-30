@@ -86,6 +86,8 @@ When `[cache]` sets `enabled = true`, Cloudflare serves cacheable responses from
 
 Use `wrangler d1 migrations apply <binding> --local --config nextnode.toml` for local D1 migrations. Wrangler uses the binding for local state when the platform-derived names and IDs are absent. Local `wrangler dev --config nextnode.toml` also uses the D1 and R2 bindings directly. Wrangler may warn about `[environments]` and `[deploy]` because the platform reads those tables. Use an environment variable or approved local secret tooling for declared secret values.
 
+For a Rust Cloudflare Worker, place `nextnode.toml` beside the crate's `Cargo.toml` (defining a `[lib]` with `cdylib` and a `worker` dependency) and adjacent `package.json`, commit `Cargo.lock` at the Cargo workspace root, and set `main = "build/index.js"`. `Build` installs `wasm32-unknown-unknown` and the pinned `worker-build` matching the locked `worker` crate (see [src/domain/worker-build.ts](../src/domain/worker-build.ts)), puts `worker-build` on `PATH` for a declared `build` script, or runs `worker-build --release -- --locked` automatically when no `build` script is declared.
+
 At release time, [src/domain/wrangler-config.ts](../src/domain/wrangler-config.ts) generates the full Wrangler configuration from the decoded declaration, the derived names, the provisioned D1 IDs, and the pre-bundled artifact (`no_bundle: true`, `find_additional_modules: true`, custom domain `routes` with `workers_dev: false` or `workers_dev: true` when no domain is declared, `preview_urls: false`, and `observability: { enabled: true }`).
 
 ## A Hetzner application

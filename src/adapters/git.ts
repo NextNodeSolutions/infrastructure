@@ -25,6 +25,10 @@ export function atAnyDepth(file: string): string {
 	return `:(glob)**/${file}`
 }
 
+export function literalPath(path: string): string {
+	return `:(literal)${path}`
+}
+
 // Read from git's index alone, so no tool of the project runs: the listing would otherwise
 // run the program a checkout's own git config names as its fsmonitor.
 export async function directoriesTracking(

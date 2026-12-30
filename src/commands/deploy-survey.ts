@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 
+import { inspectRustWorker } from '../adapters/cargo-worker.ts'
 import {
 	declaringDirectories,
 	readCheckout,
@@ -25,6 +26,8 @@ import type { GitHub } from '../adapters/github-api.ts'
 import type { PlanRow } from '../domain/deploy-summary.ts'
 import type { LinksByEnvironment } from '../domain/links.ts'
 import type { RunRepository } from '../domain/occasion.ts'
+import type { Subject } from '../domain/subject.ts'
+import type { RustWorkerSource } from './deploy-verdicts.ts'
 
 export type Survey = {
 	readonly checkout: Checkout
@@ -41,6 +44,51 @@ function hasManifest(project: string): boolean {
 	)
 }
 
+function workerPackages(
+	subjects: readonly Subject[],
+	project: string,
+	event: RunRepository,
+): ReadonlyMap<string, string> {
+	const packages = new Map<string, string>()
+	subjects.forEach(({ deployable, declaration }) => {
+		switch (declaration.kind) {
+			case 'worker':
+				if (declaration.main)
+					packages.set(deployable.directory, deployable.package)
+				break
+			case 'package':
+				break
+			case 'hetzner':
+				assignedTarget(
+					readAssignments(
+						isExternalOwner(event.owner) ? project : programRoot(),
+					),
+					event,
+					deployable,
+					declaration,
+				)
+				break
+			default:
+				throw new Error('Unsupported deployable declaration')
+		}
+	})
+	return packages
+}
+
+async function inspectWorkerInputs(
+	project: string,
+	packages: ReadonlyMap<string, string>,
+): Promise<readonly RustWorkerSource[]> {
+	const inputs = await Promise.all(
+		[...packages].map(async ([directory, packageName]) => {
+			const rustWorker = await inspectRustWorker(project, directory)
+			if (!rustWorker) return []
+			return [{ packageName, inputPaths: rustWorker.inputPaths }]
+		}),
+	)
+	return inputs.flat()
+}
+
 // What the checked-out commit declares and what each deployable target does at it, or
 // nothing when the repository declares none. Plan checks out the merge GitHub builds for
 // the pull request, Discover the commit it deploys. It reads the project's files and runs
@@ -49,6 +97,7 @@ export async function survey(
 	project: string,
 	event: RunRepository,
 	api: GitHub,
+	route: 'deployments' | 'npm publications' = 'deployments',
 ): Promise<Survey | undefined> {
 	if (!hasManifest(project)) return undefined
 	const checkout = readCheckout(project)
@@ -67,30 +116,16 @@ export async function survey(
 		const env = subject.deployable.environment
 		return linked(subject, (env ? links[env] : undefined) ?? {})
 	})
-	for (const { deployable, declaration } of subjects) {
-		switch (declaration.kind) {
-			// Their target derives from the repository alone.
-			case 'worker':
-			case 'package':
-				break
-			case 'hetzner':
-				assignedTarget(
-					readAssignments(
-						isExternalOwner(event.owner) ? project : programRoot(),
-					),
-					event,
-					deployable,
-					declaration,
-				)
-				break
-			default:
-				throw new Error('Unsupported deployable declaration')
-		}
-	}
+	const packages = workerPackages(subjects, project, event)
+	const rustWorkers =
+		route === 'deployments'
+			? await inspectWorkerInputs(project, packages)
+			: []
 	const rows = await planRows(subjects, {
 		api,
 		checkout,
 		checkedOut: await revisionAt(project),
+		rustWorkers,
 	})
 	return { checkout, rows, links }
 }
