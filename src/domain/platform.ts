@@ -133,6 +133,7 @@ export function isTailnetPeer(
 // Pinned private App-Vault Broker endpoint and OIDC audience for organization
 // releases, kept in platform code so repository variables cannot redirect it.
 export const APP_VAULT_BROKER = {
+	service: 'The application vault broker',
 	hostLabel: 'ops',
 	port: 8443,
 	path: '/v1/secrets',
@@ -142,7 +143,7 @@ export const APP_VAULT_BROKER = {
 function runningTailnetSuffix(status: TailnetStatus): string {
 	if (status.backendState !== RUNNING_STATE) {
 		throw new Error(
-			`Tailscale must be running before logging into the vault (state: ${status.backendState})`,
+			`Tailscale must be running before requesting an identity token (state: ${status.backendState})`,
 		)
 	}
 	const suffix = tailnetSuffix(status)
@@ -157,7 +158,6 @@ function runningTailnetSuffix(status: TailnetStatus): string {
 export function refuseUntrustedTailnetHost(
 	hostname: string,
 	status: TailnetStatus,
-	target: string = VAULT_VARIABLES.url,
 ): void {
 	const suffix = runningTailnetSuffix(status)
 	const expectedSuffix = `.${suffix}`
@@ -165,11 +165,13 @@ export function refuseUntrustedTailnetHost(
 		? hostname.slice(0, -expectedSuffix.length)
 		: ''
 	if (!hostLabel || hostLabel.includes('.')) {
-		throw new Error(`${target} does not belong to the connected tailnet`)
+		throw new Error(
+			`${VAULT_VARIABLES.url} does not belong to the connected tailnet`,
+		)
 	}
 	if (!isTailnetPeer(hostname, status)) {
 		throw new Error(
-			`${target} is not an accessible peer on the connected tailnet`,
+			`${VAULT_VARIABLES.url} is not an accessible peer on the connected tailnet`,
 		)
 	}
 }
@@ -181,12 +183,11 @@ export function appVaultBrokerEndpoint(status: TailnetStatus): {
 	readonly url: string
 } {
 	const hostname = `${APP_VAULT_BROKER.hostLabel}.${runningTailnetSuffix(status)}`
-	if (!TAILNET_HOST.test(hostname)) {
+	if (!TAILNET_HOST.test(hostname) || !isTailnetPeer(hostname, status)) {
 		throw new Error(
-			'The application vault broker must target a Tailscale MagicDNS host (<host>.<tailnet>.ts.net)',
+			`${APP_VAULT_BROKER.service} is not an accessible MagicDNS peer on the connected tailnet`,
 		)
 	}
-	refuseUntrustedTailnetHost(hostname, status, 'The application vault broker')
 	return {
 		hostname,
 		url: `https://${hostname}:${APP_VAULT_BROKER.port}${APP_VAULT_BROKER.path}`,
