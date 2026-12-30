@@ -4,6 +4,7 @@ import { listPackages } from '../domain/commands.ts'
 import { decoder } from '../domain/decode.ts'
 import { ROOT_DIRECTORY } from '../domain/directory.ts'
 
+import { withoutGitRenames } from './environment.ts'
 import { capture } from './processes.ts'
 
 import type { Command } from '../domain/commands.ts'
@@ -44,6 +45,8 @@ function decodeListing(
 	}))
 }
 
+// pnpm invokes git diff when filtering by changed packages; disable rename detection
+// so blobless checkouts without credentials never fetch deleted blobs.
 export async function listWorkspace(
 	project: string,
 	pnpmVersion: string,
@@ -52,6 +55,7 @@ export async function listWorkspace(
 	const printed = await capture(
 		throughNpm(pnpmVersion)(listPackages(filter)),
 		project,
+		withoutGitRenames(),
 	)
 	return decodeListing(printed, project)
 }

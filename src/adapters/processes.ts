@@ -45,8 +45,12 @@ function spawnCommand(
 	})
 }
 
-export function capture(command: Command, cwd: string): Promise<string> {
-	return spawnCommand(command, cwd, 'captured')
+export function capture(
+	command: Command,
+	cwd: string,
+	environment?: ToolEnvironment,
+): Promise<string> {
+	return spawnCommand(command, cwd, 'captured', environment)
 }
 
 // Without an environment the child inherits the job's. With one it gets that and no more.
