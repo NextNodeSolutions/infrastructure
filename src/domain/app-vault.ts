@@ -1,23 +1,45 @@
-import { decoder } from './decode.ts'
-import { APP_VAULT_BROKER } from './platform.ts'
+import {
+	APP_VAULT_AUDIENCE,
+	APP_VAULT_VARIABLES,
+	decodeVaultConfig,
+	requiredIdentifier,
+} from './platform.ts'
 
-const { service } = APP_VAULT_BROKER
-const decode = decoder(message => new Error(`${service}: ${message}`))
+import type { RawVaultConfig, VaultConfig } from './platform.ts'
 
-// Validates the broker reply strictly: every requested secret must arrive as a
-// string and unexpected extra secret keys are refused.
-export function decodeAppVaultBrokerSecrets(
-	payload: unknown,
-	requestedNames: readonly string[],
-): Readonly<Record<string, string>> {
-	const root = decode.record(payload, 'the reply')
-	const secrets = decode.stringRecord(root.secrets, 'secrets')
-	decode.onlyKeys(secrets, requestedNames, 'secrets')
-	const missing = requestedNames.filter(name => !Object.hasOwn(secrets, name))
-	if (missing.length) {
+export type RawAppVault = {
+	readonly [Key in keyof typeof APP_VAULT_VARIABLES]: string | undefined
+}
+
+// Compares the identifiers as decoded: raw ones that differ only by surrounding
+// whitespace would name the platform's own vault.
+export function decodeAppVaultConfig(
+	platform: RawVaultConfig,
+	app: RawAppVault,
+	environment: string,
+): VaultConfig {
+	if (!app.project || !app.identity)
 		throw new Error(
-			`${service} is missing required secrets: ${missing.join(', ')}`,
+			`Application runtime secrets need the GitHub Actions variables ${APP_VAULT_VARIABLES.project} and ${APP_VAULT_VARIABLES.identity}: set them to the repository's own Infisical project and its OIDC identity`,
 		)
+	const platformVault = decodeVaultConfig(platform)
+	const project = requiredIdentifier(app.project, APP_VAULT_VARIABLES.project)
+	const identity = requiredIdentifier(
+		app.identity,
+		APP_VAULT_VARIABLES.identity,
+	)
+	if (
+		project === platformVault.project ||
+		identity === platformVault.identity
+	)
+		throw new Error(
+			'Application runtime secrets require a separate repository vault and OIDC identity',
+		)
+	return {
+		...platformVault,
+		project,
+		identity,
+		environment,
+		audience: APP_VAULT_AUDIENCE,
 	}
-	return secrets
 }

@@ -1,18 +1,17 @@
+import { decodeAppVaultConfig } from '../domain/app-vault.ts'
 import { decoder } from '../domain/decode.ts'
 import { ENVIRONMENT_SPECS, PRODUCTION } from '../domain/environment.ts'
 import {
-	APP_VAULT_AUDIENCE,
 	APP_VAULT_VARIABLES,
 	decodeVaultConfig,
 	HETZNER_SECRETS,
-	isExternalOwner,
 	PLATFORM_SECRETS,
 	refuseUntrustedTailnetHost,
 	releaseCredentialMode,
 	VAULT_VARIABLES,
 } from '../domain/platform.ts'
+import { decodeVaultSecret, SHARED_SECRET } from '../domain/vault-secret.ts'
 
-import { brokerAppSecrets } from './app-vault-broker.ts'
 import { takeOptionalVariable } from './environment.ts'
 import { takeDirectCredentials } from './github-release-secrets.ts'
 import { maskSecret } from './github.ts'
@@ -20,6 +19,7 @@ import { fieldsOf, isSuccess, messageOf, send } from './http.ts'
 import { identityToken } from './run-identity.ts'
 import { readTailnetStatus, sendOverTailnet } from './tailscale.ts'
 
+import type { RawAppVault } from '../domain/app-vault.ts'
 import type { DeployEnvironment } from '../domain/environment.ts'
 import type {
 	CloudflareCredentials,
@@ -67,6 +67,8 @@ async function login(
 	return token
 }
 
+// Reads the literal stored value: expanding a reference or following an import would let
+// a vault deliver a secret of another environment.
 async function readSecret(
 	vault: VaultConfig,
 	token: string,
@@ -76,6 +78,10 @@ async function readSecret(
 		projectId: vault.project,
 		environment: vault.environment,
 		secretPath: '/',
+		type: SHARED_SECRET,
+		viewSecretValue: 'true',
+		expandSecretReferences: 'false',
+		includeImports: 'false',
 	})
 	const reply = await send({
 		method: 'GET',
@@ -88,22 +94,19 @@ async function readSecret(
 		)
 	}
 	const secret = decode.record(fieldsOf(reply, 'The vault').secret, name)
-	const secretValue = decode.string(secret, 'secretValue')
-	if (secretValue) maskSecret(secretValue)
-	return secretValue
+	const { secretValue } = secret
+	if (typeof secretValue === 'string') maskSecret(secretValue)
+	return decodeVaultSecret(secret, {
+		name,
+		environment: vault.environment,
+		project: vault.project,
+	})
 }
 
 async function openVault(
 	identity: RunIdentity,
-	raw: RawVaultConfig,
-	options?: { readonly audience?: string; readonly environment?: string },
+	vault: VaultConfig,
 ): Promise<{ readonly vault: VaultConfig; readonly token: string }> {
-	const config = decodeVaultConfig(raw)
-	const vault = {
-		...config,
-		audience: options?.audience ?? config.audience,
-		environment: options?.environment ?? config.environment,
-	}
 	maskSecret(vault.hostname)
 	maskSecret(vault.api)
 	refuseUntrustedTailnetHost(vault.hostname, await readTailnetStatus())
@@ -118,7 +121,7 @@ async function cloudflareCredentials(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
 ): Promise<CloudflareCredentials> {
-	const { vault, token } = await openVault(identity, raw)
+	const { vault, token } = await openVault(identity, decodeVaultConfig(raw))
 	const [cloudflareToken, cloudflareAccount] = await Promise.all([
 		readSecret(vault, token, PLATFORM_SECRETS.cloudflareToken),
 		readSecret(vault, token, PLATFORM_SECRETS.cloudflareAccount),
@@ -130,7 +133,7 @@ async function provisioningCredentials(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
 ): Promise<PlatformCredentials> {
-	return platformSecrets(await openVault(identity, raw))
+	return platformSecrets(await openVault(identity, decodeVaultConfig(raw)))
 }
 
 async function platformSecrets({
@@ -150,7 +153,7 @@ async function hetznerCredentials(
 	identity: RunIdentity,
 	raw: RawVaultConfig,
 ): Promise<HetznerCredentials> {
-	const session = await openVault(identity, raw)
+	const session = await openVault(identity, decodeVaultConfig(raw))
 	const { vault, token } = session
 	const [platform, hetznerToken, tailscaleId, tailscaleSecret] =
 		await Promise.all([
@@ -160,10 +163,6 @@ async function hetznerCredentials(
 			readSecret(vault, token, HETZNER_SECRETS.tailscaleSecret),
 		])
 	return { ...platform, hetznerToken, tailscaleId, tailscaleSecret }
-}
-
-type RawAppVault = {
-	readonly [Key in keyof typeof APP_VAULT_VARIABLES]: string | undefined
 }
 
 function takeAppVaultConfig(): RawAppVault {
@@ -184,27 +183,14 @@ async function appSecrets(
 	names: readonly string[],
 	environment: DeployEnvironment = PRODUCTION,
 ): Promise<Readonly<Record<string, string>>> {
-	const {
-		identity,
-		vault: platform,
-		appVault: { project, identity: appIdentity },
-	} = source
 	if (!names.length) return {}
-	if (!project || !appIdentity)
-		throw new Error(
-			`Application runtime secrets need ${APP_VAULT_VARIABLES.project} and ${APP_VAULT_VARIABLES.identity} set to the repository vault and its identity`,
-		)
-	if (project === platform.project || appIdentity === platform.identity)
-		throw new Error(
-			'Application runtime secrets require a separate repository vault and OIDC identity',
-		)
 	const { vault, token } = await openVault(
-		identity,
-		{ ...platform, project, identity: appIdentity },
-		{
-			audience: APP_VAULT_AUDIENCE,
-			environment: ENVIRONMENT_SPECS[environment].vaultEnvironment,
-		},
+		source.identity,
+		decodeAppVaultConfig(
+			source.vault,
+			source.appVault,
+			ENVIRONMENT_SPECS[environment].vaultEnvironment,
+		),
 	)
 	return Object.fromEntries(
 		await Promise.all(
@@ -235,12 +221,6 @@ export function takeReleaseCredentials(
 		provisioning: () => provisioningCredentials(identity, vault),
 		hetzner: () => hetznerCredentials(identity, vault),
 		application: (names, environment) =>
-			isExternalOwner(owner)
-				? appSecrets({ identity, vault, appVault }, names, environment)
-				: brokerAppSecrets(
-						{ identity, platform: vault },
-						names,
-						environment,
-					),
+			appSecrets({ identity, vault, appVault }, names, environment),
 	}
 }
