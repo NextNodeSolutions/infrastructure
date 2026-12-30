@@ -5,12 +5,14 @@ import {
 	APP_VAULT_VARIABLES,
 	decodeVaultConfig,
 	HETZNER_SECRETS,
+	isExternalOwner,
 	PLATFORM_SECRETS,
 	refuseUntrustedTailnetHost,
 	releaseCredentialMode,
 	VAULT_VARIABLES,
 } from '../domain/platform.ts'
 
+import { brokerAppSecrets } from './app-vault-broker.ts'
 import { takeOptionalVariable } from './environment.ts'
 import { takeDirectCredentials } from './github-release-secrets.ts'
 import { maskSecret } from './github.ts'
@@ -198,6 +200,7 @@ function takeAppVaultConfig(): RawAppVault {
 }
 
 type AppSecretVault = {
+	readonly owner: string
 	readonly identity: RunIdentity
 	readonly vault: RawVaultConfig
 	readonly appVault: RawAppVault
@@ -208,12 +211,11 @@ async function appSecrets(
 	names: readonly string[],
 	environment: DeployEnvironment = PRODUCTION,
 ): Promise<Readonly<Record<string, string>>> {
-	const {
-		identity,
-		vault: platform,
-		appVault: { project, identity: appIdentity },
-	} = source
 	if (!names.length) return {}
+	const { owner, identity, vault: platform, appVault } = source
+	if (!isExternalOwner(owner))
+		return brokerAppSecrets({ identity, platform }, names, environment)
+	const { project, identity: appIdentity } = appVault
 	if (!project || !appIdentity)
 		throw new Error(
 			`Application runtime secrets need ${APP_VAULT_VARIABLES.project} and ${APP_VAULT_VARIABLES.identity} set to the repository vault and its identity`,
@@ -259,6 +261,10 @@ export function takeReleaseCredentials(
 		provisioning: () => provisioningCredentials(identity, vault),
 		hetzner: () => hetznerCredentials(identity, vault),
 		application: (names, environment) =>
-			appSecrets({ identity, vault, appVault }, names, environment),
+			appSecrets(
+				{ owner, identity, vault, appVault },
+				names,
+				environment,
+			),
 	}
 }

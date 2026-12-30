@@ -130,12 +130,16 @@ export function isTailnetPeer(
 	)
 }
 
-// Ensures the configured vault hostname belongs to the live tailnet peer map before
-// minting an OIDC JWT, preventing single-secret overrides from leaking a token off-tailnet.
-export function refuseUntrustedTailnetHost(
-	hostname: string,
-	status: TailnetStatus,
-): void {
+// Pinned private App-Vault Broker endpoint and OIDC audience for organization
+// releases, kept in platform code so repository variables cannot redirect it.
+export const APP_VAULT_BROKER = {
+	hostLabel: 'ops',
+	port: 8443,
+	path: '/v1/secrets',
+	audience: 'nextnode-app-vault-broker',
+} as const
+
+function runningTailnetSuffix(status: TailnetStatus): string {
 	if (status.backendState !== RUNNING_STATE) {
 		throw new Error(
 			`Tailscale must be running before logging into the vault (state: ${status.backendState})`,
@@ -145,19 +149,47 @@ export function refuseUntrustedTailnetHost(
 	if (!status.magicDnsEnabled || !suffix) {
 		throw new Error('Tailscale MagicDNS must be enabled on this tailnet')
 	}
+	return suffix
+}
+
+// Ensures the configured vault hostname belongs to the live tailnet peer map before
+// minting an OIDC JWT, preventing single-secret overrides from leaking a token off-tailnet.
+export function refuseUntrustedTailnetHost(
+	hostname: string,
+	status: TailnetStatus,
+	target: string = VAULT_VARIABLES.url,
+): void {
+	const suffix = runningTailnetSuffix(status)
 	const expectedSuffix = `.${suffix}`
 	const hostLabel = hostname.endsWith(expectedSuffix)
 		? hostname.slice(0, -expectedSuffix.length)
 		: ''
 	if (!hostLabel || hostLabel.includes('.')) {
-		throw new Error(
-			`${VAULT_VARIABLES.url} does not belong to the connected tailnet`,
-		)
+		throw new Error(`${target} does not belong to the connected tailnet`)
 	}
 	if (!isTailnetPeer(hostname, status)) {
 		throw new Error(
-			`${VAULT_VARIABLES.url} is not an accessible peer on the connected tailnet`,
+			`${target} is not an accessible peer on the connected tailnet`,
 		)
+	}
+}
+
+// Derives the pinned private broker endpoint from the active tailnet and verifies
+// the peer is live before minting an OIDC token.
+export function appVaultBrokerEndpoint(status: TailnetStatus): {
+	readonly hostname: string
+	readonly url: string
+} {
+	const hostname = `${APP_VAULT_BROKER.hostLabel}.${runningTailnetSuffix(status)}`
+	if (!TAILNET_HOST.test(hostname)) {
+		throw new Error(
+			'The application vault broker must target a Tailscale MagicDNS host (<host>.<tailnet>.ts.net)',
+		)
+	}
+	refuseUntrustedTailnetHost(hostname, status, 'The application vault broker')
+	return {
+		hostname,
+		url: `https://${hostname}:${APP_VAULT_BROKER.port}${APP_VAULT_BROKER.path}`,
 	}
 }
 
