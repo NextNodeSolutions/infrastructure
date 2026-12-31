@@ -183,15 +183,9 @@ export async function releaseHetzner(
 			)
 		})
 	const redirect = await prepared.finishWww()
-	return describeRelease(
-		subject,
-		context.event.headSha,
-		{
-			...prepared,
-			facts: [...prepared.facts, ...redirect],
-		},
-		deployed,
-	)
+	const { headSha } = context.event
+	const released = describeRelease(subject, headSha, prepared, deployed)
+	return { ...released, facts: [...released.facts, ...redirect] }
 }
 
 function describeRelease(

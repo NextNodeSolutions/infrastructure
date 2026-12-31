@@ -52,15 +52,11 @@ export async function inspectWwwDns(
 	const { hostname, zone } = redirect
 	const [record, ...others] = await recordsAt(account, redirect, hostname)
 	if (record) {
-		const expected = dnsRecord(redirect)
+		const expected = Object.entries(dnsRecord(redirect))
 		if (
 			hasHostnameClaim &&
 			!others.length &&
-			record.type === expected.type &&
-			record.name === expected.name &&
-			record.content === expected.content &&
-			record.proxied === expected.proxied &&
-			record.comment === expected.comment
+			expected.every(([field, setting]) => record[field] === setting)
 		)
 			return 'existing'
 		throw new Error(

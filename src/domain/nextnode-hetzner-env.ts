@@ -148,11 +148,7 @@ function decodeEnvPlacement(
 		throw refuse(
 			`set deploy.vps or environments.${environment}.vps to the VPS assignment ID`,
 		)
-	return {
-		hostname,
-		vps,
-		...decodeWww(table, `environments.${environment}`, decoding),
-	}
+	return { hostname, vps, www: decodeWww(table, environment, decoding) }
 }
 
 function decodeEnvBuckets(
@@ -178,13 +174,12 @@ export function decodeHetznerEnvironment(
 	readonly config: HetznerEnvironmentConfig
 	readonly hostnames: readonly string[]
 } {
-	const placement = decodeEnvPlacement(
+	const { hostname, vps, www } = decodeEnvPlacement(
 		table,
 		environment,
 		shared.defaultVps,
 		decoding,
 	)
-	const { hostname } = placement
 	const buckets = decodeEnvBuckets(shared.rawBuckets, hostname, decoding)
 	const services = servicesOf(
 		shared.serviceFields,
@@ -212,7 +207,7 @@ export function decodeHetznerEnvironment(
 	checkEnvironment(variables, services, decoding)
 	const approval = decodeApproval(table, environment, decoding)
 	return {
-		config: { ...placement, services, buckets, variables, approval },
+		config: { vps, hostname, www, services, buckets, variables, approval },
 		hostnames,
 	}
 }

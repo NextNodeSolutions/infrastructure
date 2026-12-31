@@ -112,8 +112,8 @@ export async function claimHetznerResources(
 				backend,
 				owner,
 				file,
-				apex: subject.declaration.hostname,
-				enabled: subject.declaration.www !== false,
+				domain: subject.declaration.hostname,
+				enabled: subject.declaration.www,
 			}),
 	}
 }
