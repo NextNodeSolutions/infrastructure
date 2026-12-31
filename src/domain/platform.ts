@@ -84,7 +84,7 @@ function normalizeVaultEndpoint(rawUrl: string | undefined): {
 	return { api: `https://${hostname}/api`, hostname }
 }
 
-function requiredIdentifier(
+export function requiredIdentifier(
 	rawIdentifier: string | undefined,
 	variable: string,
 ): string {
@@ -138,7 +138,7 @@ export function refuseUntrustedTailnetHost(
 ): void {
 	if (status.backendState !== RUNNING_STATE) {
 		throw new Error(
-			`Tailscale must be running before logging into the vault (state: ${status.backendState})`,
+			`Tailscale must be running before requesting an identity token (state: ${status.backendState})`,
 		)
 	}
 	const suffix = tailnetSuffix(status)
@@ -184,7 +184,6 @@ export const APP_VAULT_VARIABLES = {
 
 export const TAILSCALE_CLIENT_VARIABLES = {
 	dev: 'NEXTNODE_DEPLOY_TAILSCALE_DEV_CLIENT_ID',
-	staging: 'NEXTNODE_DEPLOY_TAILSCALE_STAGING_CLIENT_ID',
 	production: 'NEXTNODE_DEPLOY_TAILSCALE_PROD_CLIENT_ID',
 } as const
 

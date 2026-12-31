@@ -309,7 +309,6 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			node: '',
 			builds: '[]',
 			release_dev: '[]',
-			release_staging: '[]',
 			release_production: '[]',
 		})
 		expect(verifyOutputs('/tmp/prog', 'vault', false)).toEqual({
@@ -347,7 +346,6 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			{ ...deployable, executor: 'pnpm', siblings: [] },
 		])
 		expect(out.release_dev).toBe('[]')
-		expect(out.release_staging).toBe('[]')
 
 		expect(markdownTable(['A', 'B'], [['1', '2']])).toEqual([
 			'| A | B |',
@@ -662,13 +660,13 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 	it('normalizes valid Infisical tailnet endpoints and rejects off-tailnet or malformed URLs', () => {
 		expect(
 			decodeVaultConfig({
-				url: 'https://Infisical.Tail4df91e.ts.net/api///',
+				url: 'https://Infisical.Example.ts.net/api///',
 				identity: 'id-1',
 				project: 'proj-1',
 			}),
 		).toEqual({
-			api: 'https://infisical.tail4df91e.ts.net/api',
-			hostname: 'infisical.tail4df91e.ts.net',
+			api: 'https://infisical.example.ts.net/api',
+			hostname: 'infisical.example.ts.net',
 			identity: 'id-1',
 			project: 'proj-1',
 			environment: VAULT_DEFAULTS.environment,
@@ -697,17 +695,17 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 
 		for (const badUrl of [
 			'not a valid url',
-			'http://infisical.tail4df91e.ts.net',
-			'https://infisical.tail4df91e.ts.net:8443',
-			'https://user:pass@infisical.tail4df91e.ts.net',
-			'https://user@infisical.tail4df91e.ts.net',
-			'https://:pass@infisical.tail4df91e.ts.net',
-			'https://infisical.tail4df91e.ts.net?x=1',
-			'https://infisical.tail4df91e.ts.net#frag',
+			'http://infisical.example.ts.net',
+			'https://infisical.example.ts.net:8443',
+			'https://user:pass@infisical.example.ts.net',
+			'https://user@infisical.example.ts.net',
+			'https://:pass@infisical.example.ts.net',
+			'https://infisical.example.ts.net?x=1',
+			'https://infisical.example.ts.net#frag',
 			'https://evil.example.com',
-			'https://sub.infisical.tail4df91e.ts.net',
-			'https://infisical.tail4df91e.ts.net.evil.com',
-			'https://infisical.tail4df91e.ts.net/v2',
+			'https://sub.infisical.example.ts.net',
+			'https://infisical.example.ts.net.evil.com',
+			'https://infisical.example.ts.net/v2',
 		]) {
 			expect(() =>
 				decodeVaultConfig({
@@ -720,21 +718,21 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 
 		expect(() =>
 			decodeVaultConfig({
-				url: 'https://infisical.tail4df91e.ts.net',
+				url: 'https://infisical.example.ts.net',
 				identity: 'bad id',
 				project: 'proj-1',
 			}),
 		).toThrow(/whitespace/)
 		expect(() =>
 			decodeVaultConfig({
-				url: 'https://infisical.tail4df91e.ts.net',
+				url: 'https://infisical.example.ts.net',
 				identity: '   ',
 				project: 'proj-1',
 			}),
 		).toThrow(/not set/)
 		expect(() =>
 			decodeVaultConfig({
-				url: 'https://infisical.tail4df91e.ts.net',
+				url: 'https://infisical.example.ts.net',
 				identity: 'id-1',
 				project: undefined,
 			}),
@@ -745,53 +743,51 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 		const healthyStatus = {
 			backendState: 'Running',
 			magicDnsEnabled: true,
-			magicDnsSuffix: 'tail4df91e.ts.net.',
-			peerHostnames: ['Infisical.tail4df91e.ts.net.'],
+			magicDnsSuffix: 'example.ts.net.',
+			peerHostnames: ['Infisical.example.ts.net.'],
 		}
 
-		expect(tailnetSuffix(healthyStatus)).toBe('tail4df91e.ts.net')
+		expect(tailnetSuffix(healthyStatus)).toBe('example.ts.net')
+		expect(isTailnetPeer('infisical.example.ts.net', healthyStatus)).toBe(
+			true,
+		)
 		expect(
-			isTailnetPeer('infisical.tail4df91e.ts.net', healthyStatus),
-		).toBe(true)
-		expect(
-			isTailnetPeer('infisical.tail4df91e.ts.net', {
+			isTailnetPeer('infisical.example.ts.net', {
 				...healthyStatus,
 				backendState: 'Stopped',
 			}),
 		).toBe(false)
 		expect(
-			isTailnetPeer('infisical.tail4df91e.ts.net', {
+			isTailnetPeer('infisical.example.ts.net', {
 				...healthyStatus,
 				magicDnsEnabled: false,
 			}),
 		).toBe(false)
-		expect(isTailnetPeer('other.tail4df91e.ts.net', healthyStatus)).toBe(
-			false,
-		)
+		expect(isTailnetPeer('other.example.ts.net', healthyStatus)).toBe(false)
 
 		expect(() =>
 			refuseUntrustedTailnetHost(
-				'infisical.tail4df91e.ts.net',
+				'infisical.example.ts.net',
 				healthyStatus,
 			),
 		).not.toThrow()
 
 		expect(() =>
-			refuseUntrustedTailnetHost('infisical.tail4df91e.ts.net', {
+			refuseUntrustedTailnetHost('infisical.example.ts.net', {
 				...healthyStatus,
 				backendState: 'Stopped',
 			}),
 		).toThrow(/Tailscale must be running/)
 
 		expect(() =>
-			refuseUntrustedTailnetHost('infisical.tail4df91e.ts.net', {
+			refuseUntrustedTailnetHost('infisical.example.ts.net', {
 				...healthyStatus,
 				magicDnsEnabled: false,
 			}),
 		).toThrow(/MagicDNS/)
 
 		expect(() =>
-			refuseUntrustedTailnetHost('infisical.tail4df91e.ts.net', {
+			refuseUntrustedTailnetHost('infisical.example.ts.net', {
 				...healthyStatus,
 				magicDnsEnabled: true,
 				magicDnsSuffix: '',
@@ -804,16 +800,13 @@ describe('platform vault admission, run URLs, and Pulumi CLI pinning', () => {
 
 		expect(() =>
 			refuseUntrustedTailnetHost(
-				'sub.infisical.tail4df91e.ts.net',
+				'sub.infisical.example.ts.net',
 				healthyStatus,
 			),
 		).toThrow(/does not belong to the connected tailnet/)
 
 		expect(() =>
-			refuseUntrustedTailnetHost(
-				'other.tail4df91e.ts.net',
-				healthyStatus,
-			),
+			refuseUntrustedTailnetHost('other.example.ts.net', healthyStatus),
 		).toThrow(/not an accessible peer/)
 	})
 
