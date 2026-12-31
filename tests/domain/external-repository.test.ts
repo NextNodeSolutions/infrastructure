@@ -2,13 +2,14 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
 	declaringDirectories,
 	readCheckout,
 } from '../../src/adapters/checkout.ts'
 import { takeReleaseCredentials } from '../../src/adapters/vault.ts'
+import { decodeAppVaultConfig } from '../../src/domain/app-vault.ts'
 import {
 	EXTERNAL_CALLER,
 	deployCaller,
@@ -27,6 +28,7 @@ import {
 } from '../../src/domain/wrangler-config.ts'
 
 import type { WorkerDeclaration } from '../../src/domain/declaration.ts'
+import type { DeployEnvironment } from '../../src/domain/environment.ts'
 import type { PushEvent } from '../../src/domain/occasion.ts'
 import type { Subject } from '../../src/domain/subject.ts'
 
@@ -302,6 +304,259 @@ describe('release credential sources', () => {
 			await expect(
 				credentials.application(['APP'], 'dev'),
 			).rejects.toThrow(/NEXTNODE_APP_SECRETS/)
+		},
+	)
+})
+
+const PLATFORM_VAULT = {
+	url: 'https://vault.example.ts.net',
+	project: 'platform-project',
+	identity: 'platform-identity',
+}
+const APP_VAULT = { project: 'app-project', identity: 'app-identity' }
+const SHARED_VAULTS = [
+	['project', { ...APP_VAULT, project: 'platform-project' }],
+	['identity', { ...APP_VAULT, identity: 'platform-identity' }],
+	['padded project', { ...APP_VAULT, project: ' platform-project\n' }],
+	['padded identity', { ...APP_VAULT, identity: '\tplatform-identity ' }],
+] as const
+const INCOMPLETE_VAULTS = [
+	['project', { ...APP_VAULT, project: '' }],
+	['identity', { ...APP_VAULT, identity: '' }],
+	['project and identity', { project: '', identity: '' }],
+] as const
+const SPACED_VAULTS = [
+	[
+		'NEXTNODE_APP_INFISICAL_PROJECT_ID',
+		{ ...APP_VAULT, project: 'app project' },
+	],
+	[
+		'NEXTNODE_APP_INFISICAL_IDENTITY_ID',
+		{ ...APP_VAULT, identity: 'app\nidentity' },
+	],
+] as const
+const BLANK_VAULTS = [
+	['NEXTNODE_APP_INFISICAL_PROJECT_ID', { ...APP_VAULT, project: ' \t' }],
+	['NEXTNODE_APP_INFISICAL_IDENTITY_ID', { ...APP_VAULT, identity: ' \n' }],
+] as const
+const BOTH_VARIABLES =
+	/NEXTNODE_APP_INFISICAL_PROJECT_ID.*NEXTNODE_APP_INFISICAL_IDENTITY_ID/
+
+describe('application vault configuration', () => {
+	it('keeps the platform endpoint and takes its own project, identity, environment and audience', () => {
+		expect(
+			decodeAppVaultConfig(
+				PLATFORM_VAULT,
+				{ project: ' app-project\n', identity: '\tapp-identity ' },
+				'prod',
+			),
+		).toEqual({
+			api: 'https://vault.example.ts.net/api',
+			hostname: 'vault.example.ts.net',
+			project: 'app-project',
+			identity: 'app-identity',
+			environment: 'prod',
+			audience: 'nextnode-app-deploy',
+		})
+	})
+
+	it.each([...INCOMPLETE_VAULTS, ['project and identity', {}] as const])(
+		'names both variables when the %s is not set',
+		(_, app) => {
+			expect(() =>
+				decodeAppVaultConfig(
+					PLATFORM_VAULT,
+					{ project: undefined, identity: undefined, ...app },
+					'dev',
+				),
+			).toThrow(BOTH_VARIABLES)
+		},
+	)
+
+	it.each(SHARED_VAULTS)("refuses the platform's %s", (_, app) => {
+		expect(() => decodeAppVaultConfig(PLATFORM_VAULT, app, 'dev')).toThrow(
+			/separate repository vault and OIDC identity/,
+		)
+	})
+
+	it('recognises the platform vault when its own variables carry whitespace', () => {
+		const padded = {
+			...PLATFORM_VAULT,
+			project: ' platform-project ',
+			identity: ' platform-identity ',
+		}
+		for (const [, app] of SHARED_VAULTS)
+			expect(() => decodeAppVaultConfig(padded, app, 'dev')).toThrow(
+				/separate repository vault and OIDC identity/,
+			)
+	})
+
+	it.each(SPACED_VAULTS)('refuses whitespace inside %s', (variable, app) => {
+		expect(() => decodeAppVaultConfig(PLATFORM_VAULT, app, 'dev')).toThrow(
+			`${variable} must not contain whitespace`,
+		)
+	})
+
+	it.each(BLANK_VAULTS)('refuses a blank %s', (variable, app) => {
+		expect(() => decodeAppVaultConfig(PLATFORM_VAULT, app, 'dev')).toThrow(
+			`${variable} is not set`,
+		)
+	})
+})
+
+describe.each([
+	['organization', 'NextNodeSolutions'],
+	['external', 'third-party'],
+])('application secrets of an %s repository', (_, owner) => {
+	const requests: { readonly url: URL; readonly body: unknown }[] = []
+
+	// A vault that answers every request, so only the program's own refusal stops a release.
+	function answer(input: string, init?: RequestInit): Response {
+		const url = new URL(input)
+		const body: unknown =
+			typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+		requests.push({ url, body })
+		if (url.hostname === 'github.example')
+			return Response.json({ value: 'unit-only-run-token' })
+		if (url.pathname.endsWith('/login'))
+			return Response.json({ accessToken: 'unit-only-vault-token' })
+		return Response.json({
+			secret: {
+				secretKey: url.pathname.split('/').at(-1),
+				environment: url.searchParams.get('environment'),
+				workspace: url.searchParams.get('projectId'),
+				type: 'shared',
+				secretValueHidden: false,
+				secretValue: 'unit-only-value',
+			},
+		})
+	}
+
+	function applicationSecrets(
+		app: { readonly project: string; readonly identity: string },
+		names: readonly string[],
+		environment: DeployEnvironment = 'dev',
+	): Promise<Readonly<Record<string, string>>> {
+		vi.stubEnv('NEXTNODE_APP_INFISICAL_PROJECT_ID', app.project)
+		vi.stubEnv('NEXTNODE_APP_INFISICAL_IDENTITY_ID', app.identity)
+		return takeReleaseCredentials(
+			owner,
+			{ url: 'https://github.example/token', token: 'unit-only' },
+			true,
+		).application(names, environment)
+	}
+
+	beforeEach(() => {
+		const tools = mkdtempSync(join(tmpdir(), 'nextnode-tailscale-'))
+		const status = JSON.stringify({
+			BackendState: 'Running',
+			CurrentTailnet: {
+				MagicDNSEnabled: true,
+				MagicDNSSuffix: 'example.ts.net',
+			},
+			Peer: { vault: { DNSName: 'vault.example.ts.net.' } },
+		})
+		writeFileSync(
+			join(tools, 'tailscale'),
+			`#!/bin/sh\necho '${status}'\n`,
+			{ mode: 0o755 },
+		)
+		requests.length = 0
+		vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+		vi.stubGlobal('fetch', async (input: string, init?: RequestInit) =>
+			answer(input, init),
+		)
+		vi.stubEnv('PATH', tools)
+		vi.stubEnv('NEXTNODE_DEPLOY_INFISICAL_URL', PLATFORM_VAULT.url)
+		vi.stubEnv(
+			'NEXTNODE_DEPLOY_INFISICAL_PROJECT_ID',
+			PLATFORM_VAULT.project,
+		)
+		vi.stubEnv(
+			'NEXTNODE_DEPLOY_INFISICAL_IDENTITY_ID',
+			PLATFORM_VAULT.identity,
+		)
+	})
+	afterEach(() => {
+		vi.unstubAllEnvs()
+		vi.unstubAllGlobals()
+		vi.restoreAllMocks()
+	})
+
+	it.each([
+		['dev', 'dev'],
+		['production', 'prod'],
+	] as const)(
+		"reads %s from the repository's own vault under %s",
+		async (environment, vaultEnvironment) => {
+			await expect(
+				applicationSecrets(APP_VAULT, ['SESSION_KEY'], environment),
+			).resolves.toEqual({ SESSION_KEY: 'unit-only-value' })
+			const [token, login, secret] = requests
+			expect(token?.url.searchParams.get('audience')).toBe(
+				'nextnode-app-deploy',
+			)
+			expect(login?.body).toEqual({
+				identityId: 'app-identity',
+				jwt: 'unit-only-run-token',
+			})
+			expect(
+				Object.fromEntries(secret?.url.searchParams ?? []),
+			).toMatchObject({
+				projectId: 'app-project',
+				environment: vaultEnvironment,
+				secretPath: '/',
+				type: 'shared',
+				expandSecretReferences: 'false',
+				includeImports: 'false',
+			})
+			expect(requests).toHaveLength(3)
+		},
+	)
+
+	it.each([
+		['set', APP_VAULT],
+		['unset', { project: '', identity: '' }],
+	])(
+		'needs no request without declared names when the pair is %s',
+		async (_state, app) => {
+			await expect(applicationSecrets(app, [])).resolves.toEqual({})
+			expect(requests).toEqual([])
+		},
+	)
+
+	it.each([
+		...INCOMPLETE_VAULTS.map(
+			([missing, app]) =>
+				[`a missing ${missing}`, app, BOTH_VARIABLES] as const,
+		),
+		...SHARED_VAULTS.map(
+			([shared, app]) =>
+				[
+					`the platform's ${shared}`,
+					app,
+					/separate repository vault and OIDC identity/,
+				] as const,
+		),
+		...SPACED_VAULTS.map(
+			([variable, app]) =>
+				[
+					`whitespace inside ${variable}`,
+					app,
+					`${variable} must not contain whitespace`,
+				] as const,
+		),
+		...BLANK_VAULTS.map(
+			([variable, app]) =>
+				[`a blank ${variable}`, app, `${variable} is not set`] as const,
+		),
+	])(
+		'refuses %s before requesting an identity token',
+		async (_case, app, refusal) => {
+			await expect(
+				applicationSecrets(app, ['SESSION_KEY']),
+			).rejects.toThrow(refusal)
+			expect(requests).toEqual([])
 		},
 	)
 })

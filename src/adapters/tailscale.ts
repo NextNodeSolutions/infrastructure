@@ -1,16 +1,21 @@
 import { decoder } from '../domain/decode.ts'
 
 import { maskSecret } from './github.ts'
+import { send } from './http.ts'
 import { capture } from './processes.ts'
+import { until } from './wait.ts'
 
 import type { Fields } from '../domain/decode.ts'
 import type { TailnetStatus } from '../domain/platform.ts'
+import type { Reply, Request } from './http.ts'
 
 const decode = decoder(message => new Error(`Tailscale status: ${message}`))
 const STATUS_COMMAND = {
 	program: 'tailscale',
 	args: ['status', '--json'],
 } as const
+// A newly connected Tailscale node can take a few seconds to become visible to peers.
+const REACH_PATIENCE = { everyMs: 2000, forMs: 60_000 }
 
 function decodePeerHostnames(fields: Fields): readonly string[] {
 	if (!('Peer' in fields) || fields.Peer === null) return []
@@ -62,4 +67,27 @@ function decodeTailnetStatus(printed: string): TailnetStatus {
 export async function readTailnetStatus(): Promise<TailnetStatus> {
 	const printed = await capture(STATUS_COMMAND, process.cwd())
 	return decodeTailnetStatus(printed)
+}
+
+// Sends the first request to a tailnet service, asking again until it answers at all.
+export async function sendOverTailnet(
+	request: Request,
+	service: string,
+): Promise<Reply> {
+	let lastFailure: unknown
+	const answered = await until(async () => {
+		try {
+			return { reply: await send(request) }
+		} catch (failure: unknown) {
+			lastFailure = failure
+			return undefined
+		}
+	}, REACH_PATIENCE)
+	if (answered) return answered.reply
+	const reason =
+		lastFailure instanceof Error ? lastFailure.message : 'it did not answer'
+	throw new Error(
+		`${service} could not be reached over the tailnet: ${reason}`,
+		{ cause: lastFailure },
+	)
 }

@@ -74,3 +74,20 @@ export function buildEnvironment(links: ToolEnvironment): ToolEnvironment {
 	}
 	return environment
 }
+
+const NO_RENAME_PARAMETER = "'diff.renames=false'"
+
+// Append to GIT_CONFIG_PARAMETERS so diff.renames=false overrides repository config,
+// GIT_CONFIG_COUNT, and inherited GIT_CONFIG_PARAMETERS on blobless checkouts.
+export function withoutGitRenames(): ToolEnvironment {
+	const environment = Object.fromEntries(
+		Object.entries(process.env).filter(
+			(entry): entry is [string, string] => entry[1] !== undefined,
+		),
+	)
+	const existing = environment.GIT_CONFIG_PARAMETERS?.trim()
+	environment.GIT_CONFIG_PARAMETERS = existing
+		? `${existing} ${NO_RENAME_PARAMETER}`
+		: NO_RENAME_PARAMETER
+	return environment
+}

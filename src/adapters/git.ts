@@ -25,6 +25,10 @@ export function atAnyDepth(file: string): string {
 	return `:(glob)**/${file}`
 }
 
+export function literalPath(path: string): string {
+	return `:(literal)${path}`
+}
+
 // Read from git's index alone, so no tool of the project runs: the listing would otherwise
 // run the program a checkout's own git config names as its fsmonitor.
 export async function directoriesTracking(
@@ -93,6 +97,8 @@ export function fileAt(
 	return capture({ program: 'git', args: ['show', `${base}:${path}`] }, cwd)
 }
 
+// Blobless checkouts hold no promisor credentials: skip rename detection so git compares
+// tree entries without fetching deleted blobs.
 export async function hasChangesIn(
 	base: string,
 	paths: readonly string[],
@@ -101,7 +107,15 @@ export async function hasChangesIn(
 	const names = await capture(
 		{
 			program: 'git',
-			args: ['diff', '--name-only', base, 'HEAD', '--', ...paths],
+			args: [
+				'diff',
+				'--no-renames',
+				'--name-only',
+				base,
+				'HEAD',
+				'--',
+				...paths,
+			],
 		},
 		cwd,
 	)

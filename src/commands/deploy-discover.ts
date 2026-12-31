@@ -91,7 +91,12 @@ export async function deployDiscover(): Promise<void> {
 	const event = readWorkflowEvent(npmWorkflow)
 	const api = takeGitHub(event)
 	if (!deploys(event)) return nothing(NOT_DEFAULT_BRANCH)
-	const surveyed = await survey(project, event, api)
+	const surveyed = await survey(
+		project,
+		event,
+		api,
+		npmWorkflow ? 'npm publications' : 'deployments',
+	)
 	if (!surveyed) return nothing(NOTHING_DECLARED)
 	const rows = routeRows(
 		surveyed.rows,
