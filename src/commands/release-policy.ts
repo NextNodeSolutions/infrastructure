@@ -4,13 +4,16 @@ import { causeOf } from '../domain/refusal.ts'
 import { releaseFailure } from '../domain/release-failure.ts'
 import {
 	formatRevision,
-	formatRevisionPlain,
 	healthBudgetMs,
-	matchesAttempted,
 	MS_PER_SECOND,
-	servesUploadedVersion,
 } from '../domain/release-policy.ts'
 
+import {
+	captureServing,
+	confirmUploadedServes,
+	pinUploadedDeployment,
+	readUploadedDeployment,
+} from './release-identity.ts'
 import { rollbackRelease } from './release-rollback.ts'
 import { captureSchedules, reconcileSchedules } from './release-schedules.ts'
 
@@ -19,10 +22,16 @@ import type {
 	AttemptedRelease,
 	HealthResult,
 	ReleaseIssue,
+	ScheduleFailure,
 	ServingRevision,
 } from '../domain/release-policy.ts'
+import type { ReadActiveDeployment } from './release-identity.ts'
 import type { RollbackContext } from './release-rollback.ts'
-import type { ManagedSchedules, ScheduleSnapshot } from './release-schedules.ts'
+import type {
+	ManagedSchedules,
+	ScheduleSnapshot,
+	VerifiedSchedules,
+} from './release-schedules.ts'
 
 const CONFIRMATIONS_FIRST_DEPLOY = 1
 const CONFIRMATIONS_WITH_PREVIOUS = 2
@@ -33,7 +42,7 @@ export type DeployedRevision = {
 }
 
 export type ReleaseTarget = {
-	readonly currentServing: () => Promise<ServingRevision | undefined>
+	readonly currentServing: ReadActiveDeployment
 	readonly deploy: () => Promise<DeployedRevision>
 	readonly schedules?: ManagedSchedules
 	readonly restore: (
@@ -62,47 +71,13 @@ export type ReleasedRevision = {
 	readonly deploymentId: string
 	readonly previousSummary: string
 	readonly healthStatus: number
-	readonly scheduleSummary: string | undefined
+	readonly schedules: VerifiedSchedules | undefined
 }
 
 type HealthCheckPlan = {
 	readonly healthUrl: string
 	readonly isFirstHostnameAttachment: boolean
 	readonly hasPrevious: boolean
-}
-
-async function captureServing(
-	target: ReleaseTarget,
-): Promise<ServingRevision | undefined> {
-	return inGroup('Capture active revision', async () => {
-		const serving = await target.currentServing()
-		writeLog(
-			serving
-				? `Active deployment before upload: ${formatRevisionPlain(serving)}`
-				: 'No active deployment before upload (first deployment)',
-		)
-		return serving
-	})
-}
-
-async function readUploadedDeployment(
-	target: ReleaseTarget,
-	version: string,
-): Promise<string | undefined> {
-	try {
-		const active = await target.currentServing()
-		if (!active) return undefined
-		writeLog(
-			`Active deployment after upload: ${formatRevisionPlain(active)}`,
-		)
-		if (!servesUploadedVersion(active, version)) return undefined
-		return active.id
-	} catch (error: unknown) {
-		writeLog(
-			`Could not read active deployment after upload: ${causeOf(error)}`,
-		)
-		return undefined
-	}
 }
 
 async function verifyDeploymentHealth(
@@ -130,23 +105,6 @@ async function verifyDeploymentHealth(
 	})
 }
 
-async function confirmUploadedServes(
-	target: ReleaseTarget,
-	attempted: AttemptedRelease,
-): Promise<string> {
-	const active = await target.currentServing()
-	if (active && matchesAttempted(active, attempted)) {
-		writeLog(
-			`Verified active deployment after release: ${formatRevisionPlain(active)}`,
-		)
-		return active.id
-	}
-	const observed = active ? formatRevisionPlain(active) : 'none'
-	throw new Error(
-		`Refusing to mark release healthy: active deployment (${observed}) does not match uploaded version ${attempted.version}`,
-	)
-}
-
 type ReleaseAttempt = Omit<RollbackContext, 'issue'>
 
 function rollback(
@@ -161,24 +119,31 @@ function rollback(
 async function finalizeSchedules(
 	attempt: ReleaseAttempt,
 	schedules: ScheduleSnapshot,
-): Promise<string> {
-	const { target, attempted, previous } = attempt
+): Promise<VerifiedSchedules> {
+	const { target, attempted } = attempt
 	const cron = await inGroup('Reconcile cron schedules', () =>
 		reconcileSchedules({
 			...schedules,
 			confirmActive: async () => {
-				await confirmUploadedServes(target, attempted)
+				await confirmUploadedServes(target.currentServing, attempted)
 			},
 		}),
 	)
-	if (cron.kind === 'verified') return cron.summary
+	if (cron.kind === 'verified') return cron.schedules
 	const issue: ReleaseIssue = { kind: 'schedules', failure: cron }
 	if (cron.kind === 'rollback-safe') return rollback(attempt, issue)
-	throw releaseFailure({
+	throw schedulesUnverified(attempt, cron)
+}
+
+function schedulesUnverified(
+	{ attempted, previous }: Pick<ReleaseAttempt, 'attempted' | 'previous'>,
+	failure: ScheduleFailure,
+): Error {
+	return releaseFailure({
 		kind: 'schedules-unverified',
 		attempted,
 		previous,
-		issue,
+		issue: { kind: 'schedules', failure },
 	})
 }
 
@@ -188,7 +153,19 @@ async function confirmRelease(
 	schedules: ScheduleSnapshot | undefined,
 ): Promise<ReleasedRevision> {
 	const { target, attempted, previous } = attempt
-	const deploymentId = await confirmUploadedServes(target, attempted)
+	let deploymentId: string
+	try {
+		deploymentId = await confirmUploadedServes(
+			target.currentServing,
+			attempted,
+		)
+	} catch (error: unknown) {
+		if (!schedules) throw error
+		throw schedulesUnverified(attempt, {
+			reason: causeOf(error),
+			recovery: 'Stopped before writing cron schedules.',
+		})
+	}
 	const confirmed = { ...attempt, attempted: { ...attempted, deploymentId } }
 	return {
 		url: attempted.url,
@@ -198,8 +175,40 @@ async function confirmRelease(
 			? formatRevision(previous)
 			: 'none (first deployment)',
 		healthStatus,
-		scheduleSummary:
-			schedules && (await finalizeSchedules(confirmed, schedules)),
+		schedules: schedules && (await finalizeSchedules(confirmed, schedules)),
+	}
+}
+
+async function identifyUploadedRelease(
+	currentServing: ReadActiveDeployment,
+	upload: Omit<AttemptedRelease, 'deploymentId'>,
+	previous: ServingRevision | undefined,
+	hasManagedSchedules: boolean,
+): Promise<AttemptedRelease> {
+	const { version } = upload
+	if (!hasManagedSchedules) {
+		return {
+			...upload,
+			deploymentId: await readUploadedDeployment(currentServing, version),
+		}
+	}
+	try {
+		return {
+			...upload,
+			deploymentId: await pinUploadedDeployment(
+				currentServing,
+				version,
+				previous,
+			),
+		}
+	} catch (error: unknown) {
+		throw schedulesUnverified(
+			{ attempted: { ...upload, deploymentId: undefined }, previous },
+			{
+				reason: causeOf(error),
+				recovery: 'Stopped before health and cron reconciliation.',
+			},
+		)
 	}
 }
 
@@ -214,19 +223,19 @@ export async function executeDirectRelease(
 		isFirstHostnameAttachment,
 		restoredHealthPath,
 	} = request
-	const previous = await captureServing(target)
-	const hasPrevious = Boolean(previous)
+	const previous = await captureServing(target.currentServing)
 	const schedules =
 		target.schedules &&
-		(await captureSchedules(target.schedules, hasPrevious))
+		(await captureSchedules(target.schedules, Boolean(previous)))
 	const deployed = await target.deploy()
 	const healthUrl = `${deployed.url}${healthPath}`
-	const attempted: AttemptedRelease = {
-		...deployed,
-		commit,
-		healthUrl,
-		deploymentId: await readUploadedDeployment(target, deployed.version),
-	}
+	const upload = { ...deployed, commit, healthUrl }
+	const attempted = await identifyUploadedRelease(
+		target.currentServing,
+		upload,
+		previous,
+		Boolean(schedules),
+	)
 	const attempt = {
 		target,
 		previous,
@@ -238,7 +247,7 @@ export async function executeDirectRelease(
 		{
 			healthUrl,
 			isFirstHostnameAttachment,
-			hasPrevious,
+			hasPrevious: Boolean(previous),
 		},
 		checkHealth,
 	)

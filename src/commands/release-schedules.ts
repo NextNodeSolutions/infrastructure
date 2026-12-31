@@ -1,11 +1,13 @@
+import { writeLog } from '../adapters/github.ts'
 import { causeOf } from '../domain/refusal.ts'
 
+import type { ScheduleWrite } from '../adapters/cloudflare.ts'
 import type { ScheduleFailure } from '../domain/release-policy.ts'
 
 export type ManagedSchedules = {
 	readonly desired: readonly string[]
 	readonly read: () => Promise<readonly string[] | undefined>
-	readonly replace: (crons: readonly string[]) => Promise<void>
+	readonly replace: (crons: readonly string[]) => Promise<ScheduleWrite>
 }
 
 export type ScheduleSnapshot = {
@@ -17,8 +19,13 @@ type Reconciliation = ScheduleSnapshot & {
 	readonly confirmActive: () => Promise<void>
 }
 
+export type VerifiedSchedules = {
+	readonly kind: 'current' | 'replaced'
+	readonly crons: readonly string[]
+}
+
 export type ScheduleResult =
-	| { readonly kind: 'verified'; readonly summary: string }
+	| { readonly kind: 'verified'; readonly schedules: VerifiedSchedules }
 	| ({ readonly kind: 'rollback-safe' | 'rollback-unsafe' } & ScheduleFailure)
 
 function sameSchedules(
@@ -73,49 +80,64 @@ async function verifySchedules(
 	await confirmActive()
 }
 
-async function restoreSchedules(input: Reconciliation): Promise<string> {
-	const { target, previous } = input
-	let writeFailure: string | undefined
+async function readBeforeWrite(
+	target: ManagedSchedules,
+): Promise<readonly string[]> {
+	let observed: readonly string[] | undefined
 	try {
-		await target.replace(previous)
+		observed = await target.read()
 	} catch (error: unknown) {
-		writeFailure = `Schedule restore request failed: ${causeOf(error)}`
-	}
-	try {
-		await verifySchedules(input, previous)
-	} catch (error: unknown) {
-		const failure = `Could not verify previous cron schedules: ${causeOf(error)}`
-		throw new Error(
-			writeFailure ? `${writeFailure}. ${failure}` : failure,
-			{ cause: error },
+		writeLog(
+			`Retrying cron schedule lookup after a read failure: ${causeOf(error)}`,
 		)
+		return readExisting(target)
 	}
-	return writeFailure
-		? `${writeFailure}. Read-back verified previous cron schedules.`
-		: 'Restored and verified previous cron schedules.'
+	if (!observed) throw new Error('Cloudflare no longer reports the Worker')
+	return observed
+}
+
+function unknownWrite(reason: string): ScheduleResult {
+	return {
+		kind: 'rollback-unsafe',
+		reason,
+		recovery:
+			'Cloudflare did not confirm the write outcome. The request may still change cron schedules.',
+	}
 }
 
 async function recoverSchedules(
 	input: Reconciliation,
 	reason: string,
+	write: 'applied' | 'refused',
 ): Promise<ScheduleResult> {
 	const { target, previous, confirmActive } = input
 	try {
 		const observed = await readExisting(target)
 		await confirmActive()
-		if (sameSchedules(observed, previous)) {
+		if (write === 'refused') {
+			expectSchedules(observed, previous)
 			return {
 				kind: 'rollback-safe',
 				reason,
 				recovery: 'Read-back verified previous cron schedules.',
 			}
 		}
-		// Only a list matching this attempt's write can be compensated safely.
+		// Only a list matching this attempt's acknowledged write can be compensated.
 		expectSchedules(observed, target.desired)
+		const restored = await target.replace(previous)
+		if (restored.kind === 'unknown') {
+			return {
+				kind: 'rollback-unsafe',
+				reason,
+				recovery: `Schedule restore request failed: ${restored.reason}. The request may still change cron schedules.`,
+			}
+		}
+		if (restored.kind === 'refused') throw new Error(restored.reason)
+		await verifySchedules(input, previous)
 		return {
 			kind: 'rollback-safe',
 			reason,
-			recovery: await restoreSchedules(input),
+			recovery: 'Restored and verified previous cron schedules.',
 		}
 	} catch (error: unknown) {
 		return { kind: 'rollback-unsafe', reason, recovery: causeOf(error) }
@@ -126,12 +148,14 @@ export async function reconcileSchedules(
 	input: Reconciliation,
 ): Promise<ScheduleResult> {
 	const { target, previous, confirmActive } = input
-	const desired = JSON.stringify(target.desired)
 	try {
-		const observed = await readExisting(target)
+		const observed = await readBeforeWrite(target)
 		await confirmActive()
 		if (sameSchedules(observed, target.desired)) {
-			return { kind: 'verified', summary: `Already current: ${desired}` }
+			return {
+				kind: 'verified',
+				schedules: { kind: 'current', crons: target.desired },
+			}
 		}
 		expectSchedules(observed, previous)
 	} catch (error: unknown) {
@@ -141,16 +165,17 @@ export async function reconcileSchedules(
 			recovery: 'Stopped before writing cron schedules.',
 		}
 	}
+	const replaced = await target.replace(target.desired)
+	if (replaced.kind === 'unknown') return unknownWrite(replaced.reason)
+	if (replaced.kind === 'refused')
+		return recoverSchedules(input, replaced.reason, replaced.kind)
 	try {
-		await target.replace(target.desired)
 		await verifySchedules(input, target.desired)
 		return {
 			kind: 'verified',
-			summary: target.desired.length
-				? `Replaced and verified: ${desired}`
-				: 'Cleared and verified',
+			schedules: { kind: 'replaced', crons: target.desired },
 		}
 	} catch (error: unknown) {
-		return recoverSchedules(input, causeOf(error))
+		return recoverSchedules(input, causeOf(error), replaced.kind)
 	}
 }

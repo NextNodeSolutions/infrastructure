@@ -1,4 +1,6 @@
 import { short } from './deploy-selection.ts'
+import { markdownCellText } from './markdown-table.ts'
+import { causeOf } from './refusal.ts'
 import { formatDistributionPlain, formatRevision } from './release-policy.ts'
 
 import type { Fact } from './deploy-summary.ts'
@@ -29,6 +31,22 @@ export class ReleaseFailure extends Error {
 	}
 }
 
+export class WorkerTagFailure extends Error {
+	readonly facts: readonly Fact[]
+	readonly next =
+		'Verify the active Cloudflare deployment and repository ownership tag before retrying. GitHub keeps the last successful deployment as its baseline.'
+
+	constructor(facts: readonly Fact[], cause: unknown) {
+		const reason = causeOf(cause)
+		super(
+			`Cloudflare Worker release reached health verification, but the ownership tag could not be confirmed: ${reason}`,
+			{ cause },
+		)
+		this.name = 'WorkerTagFailure'
+		this.facts = [...facts, ['Ownership tag', markdownCellText(reason)]]
+	}
+}
+
 type FailureSpec = {
 	readonly summary: string
 	readonly extraFacts: readonly Fact[]
@@ -47,8 +65,8 @@ function issueFacts(issue: ReleaseIssue): readonly Fact[] {
 	if (issue.kind === 'health')
 		return [['Health failure', healthFailureFact(issue.failure)]]
 	return [
-		['Cron schedule failure', issue.failure.reason],
-		['Cron schedule recovery', issue.failure.recovery],
+		['Cron schedule failure', markdownCellText(issue.failure.reason)],
+		['Cron schedule recovery', markdownCellText(issue.failure.recovery)],
 	]
 }
 

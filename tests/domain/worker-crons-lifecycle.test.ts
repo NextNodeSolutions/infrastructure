@@ -59,6 +59,7 @@ function releaseFixture(
 	const replace = vi.fn<ManagedSchedules['replace']>(async crons => {
 		calls.push('write crons')
 		state.crons = crons
+		return { kind: 'applied' }
 	})
 	return {
 		state,
@@ -103,7 +104,7 @@ describe('Worker schedule release lifecycle', () => {
 			executeDirectRelease(fixture.request),
 		).resolves.toMatchObject({
 			deploymentId: 'dep-new',
-			scheduleSummary: undefined,
+			schedules: undefined,
 		})
 		expect(fixture.calls).toEqual([
 			'active dep-old',
@@ -115,19 +116,15 @@ describe('Worker schedule release lifecycle', () => {
 		expect(fixture.state.crons).toEqual(oldCrons)
 	})
 
-	it.each([
-		{
-			desired: newCrons,
-			summary: 'Replaced and verified: ["*/5 * * * *"]',
-		},
-		{ desired: [], summary: 'Cleared and verified' },
-	])(
+	it.each([{ desired: newCrons }, { desired: [] }])(
 		'replaces schedules with $desired after health and active-version checks',
-		async ({ desired, summary }) => {
+		async ({ desired }) => {
 			const fixture = releaseFixture(desired)
 			await expect(
 				executeDirectRelease(fixture.request),
-			).resolves.toMatchObject({ scheduleSummary: summary })
+			).resolves.toMatchObject({
+				schedules: { kind: 'replaced', crons: desired },
+			})
 			expect(fixture.replace.mock.calls).toEqual([[desired]])
 			expect(fixture.state.crons).toEqual(desired)
 			expect(fixture.calls).toEqual([
@@ -154,7 +151,7 @@ describe('Worker schedule release lifecycle', () => {
 		await expect(
 			executeDirectRelease(fixture.request),
 		).resolves.toMatchObject({
-			scheduleSummary: 'Already current: ["*/5 * * * *","0 8 * * *"]',
+			schedules: { kind: 'current', crons: [...newCrons, ...oldCrons] },
 		})
 		expect(fixture.read).toHaveBeenCalledTimes(2)
 		expect(fixture.replace).not.toHaveBeenCalled()
@@ -222,47 +219,58 @@ describe('Worker schedule release lifecycle', () => {
 
 	it('restores traffic after a refused schedule write when the prior schedules still match', async () => {
 		const fixture = releaseFixture(newCrons)
-		fixture.replace.mockRejectedValueOnce(new Error('PUT failed'))
+		fixture.replace.mockResolvedValueOnce({
+			kind: 'refused',
+			reason: 'PUT failed',
+		})
 		await expect(
 			executeDirectRelease(fixture.request),
 		).rejects.toMatchObject({
 			outcome: { kind: 'restored', issue: { kind: 'schedules' } },
+			facts: expect.arrayContaining([
+				[
+					'Cron schedule recovery',
+					'Read-back verified previous cron schedules.',
+				],
+				['Rollback', 'Restored and verified'],
+				['Restored deployment', '`dep-restored` (`v1` (100%))'],
+			]),
 		})
 		expect(fixture.replace.mock.calls).toEqual([[newCrons]])
 		expect(fixture.state.crons).toEqual(oldCrons)
 		expect(fixture.calls).toContain('restore dep-old')
 	})
 
-	it('compensates an ambiguous clear and verifies the old list before restoring traffic', async () => {
+	it('leaves the candidate serving when a timed-out clear can still take effect', async () => {
 		const fixture = releaseFixture([])
-		fixture.replace.mockImplementationOnce(async crons => {
+		const delayed = Promise.withResolvers<void>()
+		const finishWrite = async (crons: readonly string[]): Promise<void> => {
+			await delayed.promise
 			fixture.state.crons = crons
-			throw new Error('schedule PUT response lost')
+		}
+		fixture.replace.mockImplementationOnce(async crons => {
+			void finishWrite(crons)
+			return { kind: 'unknown', reason: 'schedule PUT response lost' }
 		})
 		const release = executeDirectRelease(fixture.request)
 		await expect(release).rejects.toMatchObject({
-			outcome: { kind: 'restored', issue: { kind: 'schedules' } },
+			outcome: {
+				kind: 'schedules-unverified',
+				issue: { kind: 'schedules' },
+			},
 		})
 		await release.catch((failure: unknown) => {
 			const summary = renderJobFailure('release', 'cron-demo', failure)
 			expect(summary).toContain('schedule PUT response lost')
-			expect(summary).toContain(
-				'Restored and verified previous cron schedules.',
-			)
-			expect(summary).toContain('Restored and verified')
+			expect(summary).toContain('may still change cron schedules')
 		})
-		expect(fixture.replace.mock.calls).toEqual([[[]], [oldCrons]])
 		expect(fixture.state.crons).toEqual(oldCrons)
-		expect(fixture.calls.slice(-8)).toEqual([
-			'active dep-new',
-			'write crons',
-			'read crons',
-			'active dep-new',
-			'active dep-new',
-			'restore dep-old',
-			'active dep-restored',
-			'health /previous-health',
-		])
+		delayed.resolve()
+		await delayed.promise
+		expect(fixture.state.crons).toEqual([])
+		expect(fixture.state.active).toEqual(candidate)
+		expect(fixture.replace.mock.calls).toEqual([[[]]])
+		expect(fixture.calls).not.toContain('restore dep-old')
 	})
 
 	it('recovers the captured list after the applied write cannot be verified on its first read', async () => {
@@ -282,12 +290,19 @@ describe('Worker schedule release lifecycle', () => {
 
 	it('skips version rollback when a compensating write leaves an unverified schedule list', async () => {
 		const fixture = releaseFixture(newCrons)
+		fixture.read
+			.mockResolvedValueOnce(oldCrons)
+			.mockResolvedValueOnce(oldCrons)
+			.mockRejectedValueOnce(new Error('schedule GET timed out'))
 		fixture.replace
 			.mockImplementationOnce(async crons => {
 				fixture.state.crons = crons
-				throw new Error('schedule PUT response lost')
+				return { kind: 'applied' }
 			})
-			.mockRejectedValueOnce(new Error('restore PUT failed'))
+			.mockResolvedValueOnce({
+				kind: 'unknown',
+				reason: 'restore PUT failed',
+			})
 		await expect(
 			executeDirectRelease(fixture.request),
 		).rejects.toMatchObject({
@@ -333,7 +348,7 @@ describe('Worker schedule release lifecycle', () => {
 				fixture.state.crons = drift === 'schedule' ? manualCrons : crons
 				if (drift === 'deployment')
 					fixture.state.active = otherDeployment
-				throw new Error('schedule PUT response lost')
+				return { kind: 'applied' }
 			})
 			await expect(
 				executeDirectRelease(fixture.request),

@@ -50,7 +50,9 @@ describe('Cloudflare Worker schedules API boundary', () => {
 			const transport = mockTransport().mockResolvedValueOnce(
 				Response.json({ success: true, result: {} }),
 			)
-			await replaceWorkerSchedules(account, worker, crons)
+			await expect(
+				replaceWorkerSchedules(account, worker, crons),
+			).resolves.toEqual({ kind: 'applied' })
 			expect(transport).toHaveBeenCalledExactlyOnceWith(
 				endpoint,
 				expect.objectContaining({
@@ -71,7 +73,7 @@ describe('Cloudflare Worker schedules API boundary', () => {
 			.mockResolvedValueOnce(
 				Response.json({ errors: [{ code: 10007 }] }, { status: 404 }),
 			)
-			.mockResolvedValueOnce(Response.json({ result: {} }))
+			.mockResolvedValueOnce(Response.json({ success: true, result: {} }))
 			.mockResolvedValueOnce(
 				Response.json(
 					{ errors: [{ code: 10000, message: 'permission denied' }] },

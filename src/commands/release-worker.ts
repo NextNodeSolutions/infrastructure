@@ -13,6 +13,7 @@ import {
 import { inGroup } from '../adapters/github.ts'
 import { converge } from '../adapters/pulumi.ts'
 import { isExternalOwner } from '../domain/platform.ts'
+import { WorkerTagFailure } from '../domain/release-failure.ts'
 import { hasResources, NOTHING_PROVISIONED } from '../domain/resources.ts'
 
 import { claimWorker } from './release-claims.ts'
@@ -37,6 +38,7 @@ import type { Subject } from '../domain/subject.ts'
 import type { Release } from '../domain/wrangler-config.ts'
 import type { ReleaseContext } from './deploy-job.ts'
 import type { ReleasedRevision, ReleaseTarget } from './release-policy.ts'
+import type { VerifiedSchedules } from './release-schedules.ts'
 import type { WorkerReleaseInput } from './release-worker-upload.ts'
 
 type Stack = {
@@ -102,6 +104,14 @@ function cloudflareWorkerTarget(input: WorkerReleaseInput): ReleaseTarget {
 	}
 }
 
+function formatSchedules({ kind, crons }: VerifiedSchedules): string {
+	const list = `\`${JSON.stringify(crons)}\``
+	if (kind === 'current') return `Already current: ${list}`
+	return crons.length
+		? `Replaced and verified: ${list}`
+		: 'Cleared and verified'
+}
+
 function releasedWorkerFacts(
 	released: ReleasedRevision,
 	commit: string,
@@ -117,8 +127,13 @@ function releasedWorkerFacts(
 			'Health',
 			`\`${declaration.healthPath}\` answered HTTP ${released.healthStatus}`,
 		],
-		...(released.scheduleSummary
-			? [['Cron schedules', released.scheduleSummary] satisfies Fact]
+		...(released.schedules
+			? [
+					[
+						'Cron schedules',
+						formatSchedules(released.schedules),
+					] satisfies Fact,
+				]
 			: []),
 		...resourceFacts(plan),
 	]
@@ -164,13 +179,14 @@ export async function releaseWorker(
 		isFirstHostnameAttachment,
 		target: cloudflareWorkerTarget({ release, account, context, secrets }),
 	})
+	const facts = releasedWorkerFacts(released, headSha, release)
 	// Tag after health verification so a metadata failure cannot block rollback.
-	await tagWorker(account, deployable.name, tags)
-	return {
-		name: deployable.name,
-		url: released.url,
-		facts: releasedWorkerFacts(released, headSha, release),
+	try {
+		await tagWorker(account, deployable.name, tags)
+	} catch (error: unknown) {
+		throw new WorkerTagFailure(facts, error)
 	}
+	return { name: deployable.name, url: released.url, facts }
 }
 
 type Platform = {

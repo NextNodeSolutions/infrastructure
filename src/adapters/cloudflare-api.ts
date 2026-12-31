@@ -49,7 +49,11 @@ function errorsOf(reply: Reply): readonly Fields[] {
 
 function reasonsOf(reply: Reply): string {
 	return errorsOf(reply)
-		.map(error => String(error.message))
+		.map(error =>
+			typeof error.code === 'number'
+				? `[${error.code}] ${String(error.message)}`
+				: String(error.message),
+		)
 		.join('; ')
 }
 

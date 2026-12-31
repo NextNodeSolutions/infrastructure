@@ -126,7 +126,7 @@ describe('Worker cron triggers', () => {
 				{ ...worker, triggers: { crons: [cron] } },
 				'nextnode.toml',
 			),
-		).toThrow(/triggers\.crons must list single-line cron expressions/)
+		).toThrow(/triggers\.crons\[0\] must be a single-line cron expression/)
 	})
 
 	it.each([{}, { crons: [] }, { crons: ['*/5 * * * *'] }])(

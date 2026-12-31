@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { STATE_BUCKET } from '../domain/platform.ts'
+import { causeOf } from '../domain/refusal.ts'
 
 import {
 	ask,
@@ -13,7 +14,13 @@ import {
 } from './cloudflare-api.ts'
 import { hasBucket } from './cloudflare-stores.ts'
 import { maskSecret } from './github.ts'
-import { fieldsOf, isSuccess, NOT_FOUND, UNAUTHORIZED } from './http.ts'
+import {
+	fieldsOf,
+	isSuccess,
+	NOT_FOUND,
+	refusalFieldsOf,
+	UNAUTHORIZED,
+} from './http.ts'
 
 import type { Fields } from '../domain/decode.ts'
 import type { Zone } from '../domain/hostname.ts'
@@ -21,6 +28,9 @@ import type { Account } from './cloudflare-api.ts'
 import type { Reply } from './http.ts'
 
 const ZONES_PER_PAGE = 50
+const FIRST_CLIENT_ERROR = 400
+const REQUEST_TIMEOUT = 408
+const CLIENT_CLOSED_REQUEST = 499
 
 export type StateKeys = {
 	readonly accessKeyId: string
@@ -72,6 +82,13 @@ export async function workerTags(
 	return Array.isArray(settings.tags) ? decode.strings(settings, 'tags') : []
 }
 
+function confirmedFields(reply: Reply, action: string): Fields {
+	if (!isSuccess(reply)) throw refused(reply, action)
+	const fields = fieldsOf(reply, 'Cloudflare')
+	if (fields.success !== true) throw refused(reply, action)
+	return fields
+}
+
 export async function tagWorker(
 	account: Account,
 	worker: string,
@@ -80,7 +97,7 @@ export async function tagWorker(
 	const reply = await ask(account, 'PATCH', settingsOf(account, worker), {
 		tags,
 	})
-	if (!isSuccess(reply)) throw refused(reply, `tag ${worker}`)
+	confirmedFields(reply, `tag ${worker}`)
 }
 
 export async function readWorkerSchedules(
@@ -93,30 +110,49 @@ export async function readWorkerSchedules(
 		`${workerScriptPath(account, worker)}/schedules`,
 	)
 	if (isWorkerNotFound(reply)) return undefined
-	const schedulePayload = resultOf(
-		reply,
-		`read cron schedules of ${worker}`,
-		'the schedules result',
-	)
+	const fields = confirmedFields(reply, `read cron schedules of ${worker}`)
+	const schedulePayload = decode.record(fields.result, 'the schedules result')
 	return decode
 		.recordList(schedulePayload.schedules, 'schedules')
 		.map(entry => decode.string(entry, 'cron'))
 }
 
+export type ScheduleWrite =
+	| { readonly kind: 'applied' }
+	| { readonly kind: 'refused' | 'unknown'; readonly reason: string }
+
 export async function replaceWorkerSchedules(
 	account: Account,
 	worker: string,
 	crons: readonly string[],
-): Promise<void> {
+): Promise<ScheduleWrite> {
 	const path = `${workerScriptPath(account, worker)}/schedules`
-	const reply = await ask(
-		account,
-		'PUT',
-		path,
-		crons.map(cron => ({ cron })),
-	)
-	if (!isSuccess(reply))
-		throw refused(reply, `replace cron schedules of ${worker}`)
+	const action = `replace cron schedules of ${worker}`
+	try {
+		const reply = await ask(
+			account,
+			'PUT',
+			path,
+			crons.map(cron => ({ cron })),
+		)
+		const success = refusalFieldsOf(reply)?.success
+		if (isSuccess(reply) && success === true) return { kind: 'applied' }
+		const clientRefusal =
+			reply.status >= FIRST_CLIENT_ERROR &&
+			reply.status < CLIENT_CLOSED_REQUEST &&
+			reply.status !== REQUEST_TIMEOUT
+		const reason = refused(reply, action).message
+		const kind =
+			success === false && (isSuccess(reply) || clientRefusal)
+				? 'refused'
+				: 'unknown'
+		return { kind, reason }
+	} catch (error: unknown) {
+		return {
+			kind: 'unknown',
+			reason: `Could not ${action}: ${causeOf(error)}`,
+		}
+	}
 }
 
 function pageCountOf(reply: Reply): number {
