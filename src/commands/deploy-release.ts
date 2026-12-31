@@ -42,7 +42,16 @@ export async function deployRelease(): Promise<void> {
 		await prepareRelease(api, event, workspace, kind =>
 			installProfileOf(kind, 'release'),
 		)
-	const context = { api, event, root, artifact, identity, credentials }
+	const { declaredHostnames } = subject
+	const context = {
+		api,
+		event,
+		root,
+		artifact,
+		identity,
+		credentials,
+		declaredHostnames,
+	}
 	const { deployable, declaration } = subject
 	const isProduction =
 		!deployable.environment || deployable.environment === PRODUCTION

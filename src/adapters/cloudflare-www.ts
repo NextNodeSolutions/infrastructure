@@ -98,13 +98,16 @@ type RedirectRule = Fields & {
 	}
 }
 
-function ruleFor({ zone, hostname, owner }: WwwRedirect): RedirectRule {
+function ruleFor(
+	{ zone, hostname, owner }: WwwRedirect,
+	isEnabled: boolean,
+): RedirectRule {
 	return {
 		ref: `nextnode_www_${owner.replace('/', '_')}`,
 		description: `NextNode redirect ${hostname} to ${zone.name}`,
 		action: 'redirect',
 		expression: `http.host eq "${hostname}"`,
-		enabled: true,
+		enabled: isEnabled,
 		action_parameters: {
 			from_value: {
 				status_code: MOVED_PERMANENTLY,
@@ -142,7 +145,7 @@ type RuleWrite = {
 }
 
 type RuleDesired = {
-	readonly enabled: boolean
+	readonly intent: 'stage' | 'enable' | 'disable'
 	readonly hasHostnameClaim: boolean
 }
 
@@ -150,28 +153,32 @@ function ruleChange(
 	ruleset: Fields,
 	path: string,
 	redirect: WwwRedirect,
-	{ enabled, hasHostnameClaim }: RuleDesired,
+	{ intent, hasHostnameClaim }: RuleDesired,
 ): RuleWrite | undefined {
 	const { zone, hostname } = redirect
-	const expected = ruleFor(redirect)
+	const isEnabled = intent === 'enable'
+	const expected = ruleFor(redirect, isEnabled)
 	const rules = decode.records(ruleset, 'rules')
 	const owned = rules.find(rule => rule.ref === expected.ref)
 	if (owned && (!hasHostnameClaim || !matchesRedirect(owned, expected)))
 		throw new Error(
 			`The Single Redirect reference for ${hostname} already exists without the expected ownership or configuration`,
 		)
-	if (enabled && rules.some(rule => rule !== owned && rule.enabled !== false))
+	if (
+		intent !== 'disable' &&
+		rules.some(rule => rule !== owned && rule.enabled !== false)
+	)
 		throw new Error(
 			`An existing Single Redirect in ${zone.name} may already handle ${hostname}`,
 		)
 	const rulesPath = `${path}/${encodeURIComponent(decode.string(ruleset, 'id'))}/rules`
 	if (!owned) {
-		if (!enabled) return undefined
+		if (intent === 'disable') return undefined
 		return { method: 'POST', path: rulesPath, body: expected }
 	}
-	if (decode.boolean(owned, 'enabled') === enabled) return undefined
+	if (decode.boolean(owned, 'enabled') === isEnabled) return undefined
 	const rulePath = `${rulesPath}/${encodeURIComponent(decode.string(owned, 'id'))}`
-	return { method: 'PATCH', path: rulePath, body: { ...expected, enabled } }
+	return { method: 'PATCH', path: rulePath, body: expected }
 }
 
 export async function prepareWwwRule(
@@ -184,7 +191,7 @@ export async function prepareWwwRule(
 	const phase = `${path}/phases/${PHASE}/entrypoint`
 	const reply = await ask(account, 'GET', phase)
 	if (reply.status === NOT_FOUND) {
-		if (!desired.enabled) return undefined
+		if (desired.intent === 'disable') return undefined
 		return {
 			method: 'POST',
 			path,
@@ -192,7 +199,7 @@ export async function prepareWwwRule(
 				name: 'default',
 				kind: 'zone',
 				phase: PHASE,
-				rules: [ruleFor(redirect)],
+				rules: [ruleFor(redirect, desired.intent === 'enable')],
 			},
 		}
 	}

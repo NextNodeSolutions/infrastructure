@@ -171,12 +171,11 @@ export async function releaseWorker(
 	})
 	// Tag after health verification so a metadata failure cannot block rollback.
 	await tagWorker(account, deployable.name, tags)
-	const facts = releasedWorkerFacts(released, headSha, release)
-	return {
-		name: deployable.name,
-		url: released.url,
-		facts: [...facts, ...(await finishWww())],
-	}
+	const facts = [
+		...releasedWorkerFacts(released, headSha, release),
+		...(await finishWww(context.declaredHostnames)),
+	]
+	return { name: deployable.name, url: released.url, facts }
 }
 
 type Platform = {

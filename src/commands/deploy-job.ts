@@ -37,6 +37,7 @@ import type { InstallProfile } from '../domain/deploy-commands.ts'
 import type { DeployEntry } from '../domain/deployable.ts'
 import type { DeployEvent } from '../domain/occasion.ts'
 import type { Subject } from '../domain/subject.ts'
+import type { CommittedSubject } from './release-subject.ts'
 
 const DEPLOYABLE = 'DEPLOYABLE'
 const ARTIFACT_DIRECTORY = 'ARTIFACT'
@@ -48,6 +49,7 @@ export type ReleaseContext = {
 	readonly artifact: string
 	readonly identity: RunIdentity
 	readonly credentials: ReleaseCredentials
+	readonly declaredHostnames: ReadonlySet<string>
 }
 
 export type DeployTarget = {
@@ -58,7 +60,7 @@ export type DeployTarget = {
 export type PreparedRelease = {
 	readonly root: string
 	readonly target: DeployTarget
-	readonly subject: Subject
+	readonly subject: CommittedSubject
 	readonly artifact: string
 	readonly refuseStaleRelease: () => Promise<void>
 }

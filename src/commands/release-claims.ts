@@ -95,7 +95,9 @@ async function refuseTaken(
 export type ClaimedWorker = {
 	readonly tags: readonly string[]
 	readonly backend: StateBackend
-	readonly finishWww: () => ReturnType<typeof releaseWww>
+	readonly finishWww: (
+		declaredHostnames: ReadonlySet<string>,
+	) => ReturnType<typeof releaseWww>
 	readonly isFirstHostnameAttachment: boolean
 	readonly retained: RetainedStores | undefined
 }
@@ -128,12 +130,13 @@ export async function claimWorker(
 			externalOwner ? `${externalOwner}/${repository}` : repository,
 		),
 		backend,
-		finishWww: () =>
+		finishWww: declaredHostnames =>
 			releaseWww({
 				account,
 				backend,
 				owner: ownership.owner,
 				file,
+				declaredHostnames,
 				domain: declaration.domain,
 				enabled: declaration.www,
 			}),

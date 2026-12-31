@@ -1,7 +1,7 @@
 import { workerVersionMessage } from '../adapters/cloudflare-api.ts'
 import { branchTip, readFileAt } from '../adapters/github-api.ts'
 import { subjectForFrom, subjectsFrom } from '../adapters/subject-reader.ts'
-import { refuseSharedNames } from '../domain/deployable.ts'
+import { declarationFile, refuseSharedNames } from '../domain/deployable.ts'
 import { PRODUCTION } from '../domain/environment.ts'
 import { linked, linksOf } from '../domain/links.ts'
 
@@ -77,6 +77,30 @@ export async function restoredWorkerHealthPath(
 	return path
 }
 
+function declaredHostnamesOf({ declaration }: Subject): readonly string[] {
+	switch (declaration.kind) {
+		case 'worker':
+			return declaration.domain ? [declaration.domain] : []
+		case 'hetzner':
+			return [
+				...declaration.services.flatMap(({ route }) =>
+					route ? [route.hostname] : [],
+				),
+				...declaration.buckets.flatMap(({ hostname }) =>
+					hostname ? [hostname] : [],
+				),
+			]
+		case 'package':
+			return []
+		default:
+			throw new Error('Unsupported deployable declaration')
+	}
+}
+
+export type CommittedSubject = Subject & {
+	readonly declaredHostnames: ReadonlySet<string>
+}
+
 // What the commit deploys from the requested directory, read through the API. The matrix
 // entry is a request: the release goes on only when the commit derives the same
 // deployable and environment from that directory, and it links the addresses the commit
@@ -85,16 +109,18 @@ export async function committedSubject(
 	api: GitHub,
 	event: DeployEvent,
 	requested: DeployEntry,
-): Promise<Subject> {
+): Promise<CommittedSubject> {
 	const { directory } = requested
 	const readAtHead = (file: string): Promise<string> =>
 		readFileAt(api, file, event.headSha)
-	const subject = await subjectForFrom(
-		event.repository,
-		directory,
-		readAtHead,
-		requested.environment,
+	const targets = await subjectsFrom(event.repository, directory, readAtHead)
+	const subject = targets.find(
+		entry => entry.deployable.environment === requested.environment,
 	)
+	if (!subject)
+		throw new Error(
+			`${declarationFile(directory)} does not enable ${requested.environment ?? 'package'}`,
+		)
 	const { name, kind, environment } = subject.deployable
 	if (
 		name !== requested.name ||
@@ -105,7 +131,7 @@ export async function committedSubject(
 			`The commit deploys ${directory} as the ${kind} ${name}, and this job was asked for the ${requested.kind} ${requested.name}`,
 		)
 	}
-	if (kind === 'package') return subject
+	if (kind === 'package') return { ...subject, declaredHostnames: new Set() }
 	const siblings = (
 		await Promise.all(
 			requested.siblings.map(declaring =>
@@ -119,5 +145,10 @@ export async function committedSubject(
 	)
 	const repository = [subject, ...sameEnvironmentSiblings]
 	refuseSharedNames(repository.map(entry => entry.deployable))
-	return linked(subject, linksOf(repository, targetEnvironment))
+	return {
+		...linked(subject, linksOf(repository, targetEnvironment)),
+		declaredHostnames: new Set(
+			[...targets, ...siblings].flatMap(declaredHostnamesOf),
+		),
+	}
 }

@@ -182,7 +182,7 @@ export async function releaseHetzner(
 				{ cause: error },
 			)
 		})
-	const redirect = await prepared.finishWww()
+	const redirect = await prepared.finishWww(context.declaredHostnames)
 	const { headSha } = context.event
 	const released = describeRelease(subject, headSha, prepared, deployed)
 	return { ...released, facts: [...released.facts, ...redirect] }

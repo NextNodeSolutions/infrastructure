@@ -27,6 +27,7 @@ type WwwRelease = {
 	readonly backend: StateBackend
 	readonly owner: string
 	readonly file: string
+	readonly declaredHostnames: ReadonlySet<string>
 	readonly domain: string | undefined
 	readonly enabled: boolean
 }
@@ -39,10 +40,12 @@ async function reconcile(
 	const key = hostnameClaimKey(hostname)
 	const holder = await claimHolder(backend, key)
 	const hasHostnameClaim = holder === owner
-	const desired = { enabled, hasHostnameClaim }
 	if (!enabled) {
 		if (hasHostnameClaim) {
-			const change = await prepareWwwRule(account, redirect, desired)
+			const change = await prepareWwwRule(account, redirect, {
+				intent: 'disable',
+				hasHostnameClaim,
+			})
 			await writeWwwRule(account, redirect, change)
 		}
 		return [SUMMARY_ROW, 'Disabled by `www = false`']
@@ -52,11 +55,28 @@ async function reconcile(
 	if (await hostnameHolder(account, hostname))
 		throw new Error(`${hostname} is already attached to a Worker`)
 	const dns = await inspectWwwDns(account, redirect, hasHostnameClaim)
-	const change = await prepareWwwRule(account, redirect, desired)
+	let change = await prepareWwwRule(account, redirect, {
+		intent: dns === 'vacant' ? 'stage' : 'enable',
+		hasHostnameClaim,
+	})
 	if (!hasHostnameClaim)
 		await reserveOwnership(backend, { owner, keys: [key] }, file)
+	if (dns === 'vacant') {
+		await writeWwwRule(account, redirect, change)
+		await createWwwDns(account, redirect)
+		change = await prepareWwwRule(account, redirect, {
+			intent: 'enable',
+			hasHostnameClaim: true,
+		})
+	}
+	if (
+		(change || dns === 'vacant') &&
+		(await inspectWwwDns(account, redirect, true)) !== 'existing'
+	)
+		throw new Error(
+			`The owned proxied DNS record for ${hostname} is missing before redirect activation`,
+		)
 	await writeWwwRule(account, redirect, change)
-	if (dns === 'vacant') await createWwwDns(account, redirect)
 	return [
 		SUMMARY_ROW,
 		`Configured HTTP 301 from ${hostname} to https://${zone.name}`,
@@ -72,6 +92,13 @@ export async function releaseWww(input: WwwRelease): Promise<readonly Fact[]> {
 		const zones = await listZones(account)
 		const zone = zoneFor(domain, zones)
 		if (!zone || zone.name !== domain) return []
+		if (input.enabled && input.declaredHostnames.has(hostname))
+			return [
+				[
+					SUMMARY_ROW,
+					`Skipped because ${hostname} is declared in this repository`,
+				],
+			]
 		if (zoneFor(hostname, zones)?.id !== zone.id)
 			throw new Error(`${hostname} has its own Cloudflare zone`)
 		return [await reconcile(input, { zone, hostname, owner })]

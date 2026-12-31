@@ -32,7 +32,9 @@ export type Claims = {
 	readonly backend: StateBackend
 	readonly retained: RetainedStores
 	readonly existingRoutes: ReadonlyMap<string, string>
-	readonly finishWww: () => ReturnType<typeof releaseWww>
+	readonly finishWww: (
+		declaredHostnames: ReadonlySet<string>,
+	) => ReturnType<typeof releaseWww>
 }
 
 type Network = Pick<Claims, 'routes' | 'publicBuckets'>
@@ -106,12 +108,13 @@ export async function claimHetznerResources(
 		backend,
 		existingRoutes,
 		retained,
-		finishWww: () =>
+		finishWww: declaredHostnames =>
 			releaseWww({
 				account,
 				backend,
 				owner,
 				file,
+				declaredHostnames,
 				domain: subject.declaration.hostname,
 				enabled: subject.declaration.www,
 			}),
