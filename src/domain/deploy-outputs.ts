@@ -7,7 +7,6 @@ export type DeployOutputs = {
 	readonly node: string
 	readonly builds: string
 	readonly release_dev: string
-	readonly release_staging: string
 	readonly release_production: string
 }
 
@@ -31,7 +30,6 @@ export const NOTHING_TO_DEPLOY: DeployOutputs = {
 	node: '',
 	builds: '[]',
 	release_dev: '[]',
-	release_staging: '[]',
 	release_production: '[]',
 }
 
@@ -74,7 +72,6 @@ export function deployOutputs(deploying: Deploying): DeployOutputs {
 		node: String(deploying.toolchain.nodeMajor),
 		builds: JSON.stringify(entries),
 		release_dev: entriesFor(entries, 'dev'),
-		release_staging: entriesFor(entries, 'staging'),
 		release_production: entriesFor(entries, 'production'),
 	}
 }

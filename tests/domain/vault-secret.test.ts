@@ -5,12 +5,12 @@ import { decodeVaultSecret } from '../../src/domain/vault-secret.ts'
 const SECRET_VALUE = 'unit-only-secret-value'
 const requested = {
 	name: 'SESSION_KEY',
-	environment: 'staging',
+	environment: 'prod',
 	project: 'app-project',
 }
 const reply = {
 	secretKey: 'SESSION_KEY',
-	environment: 'staging',
+	environment: 'prod',
 	workspace: 'app-project',
 	type: 'shared',
 	secretValueHidden: false,
@@ -62,7 +62,7 @@ describe('vault secret reply', () => {
 	it.each([
 		['secretKey', 'OTHER_KEY'],
 		['secretKey', 'session_key'],
-		['environment', 'prod'],
+		['environment', 'dev'],
 		['workspace', 'platform-project'],
 		['type', 'personal'],
 	])('refuses a reply whose %s is %s', (field, answered) => {
