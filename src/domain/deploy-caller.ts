@@ -79,6 +79,21 @@ export function callerState(
 	return content === expected ? 'in place' : 'changed'
 }
 
+// Keep accepting the previous exact caller while the repositories refresh their workflows.
+// Discover still refuses dispatches for retired environments before building anything.
+export function releaseCallerState(
+	content: string | undefined,
+	expected: string,
+): CallerState | 'legacy' {
+	const state = callerState(content, expected)
+	if (state !== 'changed') return state
+	const previous = expected.replace(
+		'                options:\n',
+		'                options:\n                    - staging\n',
+	)
+	return content === previous ? 'legacy' : state
+}
+
 export const EXTERNAL_WORKFLOW_PATH = `.github/workflows/${EXTERNAL_WORKFLOW_FILE}`
 
 export const EXTERNAL_CALLER = [

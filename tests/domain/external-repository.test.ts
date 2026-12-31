@@ -348,14 +348,14 @@ describe('application vault configuration', () => {
 			decodeAppVaultConfig(
 				PLATFORM_VAULT,
 				{ project: ' app-project\n', identity: '\tapp-identity ' },
-				'staging',
+				'prod',
 			),
 		).toEqual({
 			api: 'https://vault.example.ts.net/api',
 			hostname: 'vault.example.ts.net',
 			project: 'app-project',
 			identity: 'app-identity',
-			environment: 'staging',
+			environment: 'prod',
 			audience: 'nextnode-app-deploy',
 		})
 	})
@@ -485,7 +485,6 @@ describe.each([
 
 	it.each([
 		['dev', 'dev'],
-		['staging', 'staging'],
 		['production', 'prod'],
 	] as const)(
 		"reads %s from the repository's own vault under %s",

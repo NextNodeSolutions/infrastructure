@@ -1,22 +1,18 @@
-export const DEPLOY_ENVIRONMENTS = ['dev', 'staging', 'production'] as const
+export const DEPLOY_ENVIRONMENTS = ['dev', 'production'] as const
 export type DeployEnvironment = (typeof DEPLOY_ENVIRONMENTS)[number]
 
-// Environments selectable through workflow_dispatch (staging first so production is never
-// the accidental default in the GitHub Actions dropdown).
-export const DISPATCH_ENVIRONMENTS = ['staging', 'production'] as const
+// Development releases run on push. Human-gated production uses workflow_dispatch.
+export const DISPATCH_ENVIRONMENTS = ['production'] as const
 export type DispatchEnvironment = (typeof DISPATCH_ENVIRONMENTS)[number]
 
 // Production keeps the bare deployable name, so non-production environments take their
 // own suffix and rename nothing that already serves.
 export const PRODUCTION: DeployEnvironment = 'production'
 
-export type GitHubEnvironment = 'development' | 'staging' | 'production'
-export type VaultEnvironment = 'dev' | 'staging' | 'prod'
-export type TailscaleCiTag = 'tag:ci-dev' | 'tag:ci-staging' | 'tag:ci-prod'
-export type TailscaleServerTag =
-	| 'tag:server-dev'
-	| 'tag:server-staging'
-	| 'tag:server-prod'
+export type GitHubEnvironment = 'development' | 'production'
+export type VaultEnvironment = 'dev' | 'prod'
+export type TailscaleCiTag = 'tag:ci-dev' | 'tag:ci-prod'
+export type TailscaleServerTag = 'tag:server-dev' | 'tag:server-prod'
 
 export type EnvironmentSpec = {
 	readonly key: DeployEnvironment
@@ -24,7 +20,7 @@ export type EnvironmentSpec = {
 	readonly vaultEnvironment: VaultEnvironment
 	readonly ciTag: TailscaleCiTag
 	readonly serverTag: TailscaleServerTag
-	readonly suffix: '' | '-dev' | '-staging'
+	readonly suffix: '' | '-dev'
 	readonly defaultApproval: boolean
 	readonly allowsApprovalOptOut: boolean
 }
@@ -40,16 +36,6 @@ export const ENVIRONMENT_SPECS: Readonly<
 		serverTag: 'tag:server-dev',
 		suffix: '-dev',
 		defaultApproval: false,
-		allowsApprovalOptOut: false,
-	},
-	staging: {
-		key: 'staging',
-		githubEnvironment: 'staging',
-		vaultEnvironment: 'staging',
-		ciTag: 'tag:ci-staging',
-		serverTag: 'tag:server-staging',
-		suffix: '-staging',
-		defaultApproval: true,
 		allowsApprovalOptOut: false,
 	},
 	production: {

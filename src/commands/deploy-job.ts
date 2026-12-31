@@ -11,7 +11,7 @@ import { branchTip, readFileAt } from '../adapters/github-api.ts'
 import { writeSummary } from '../adapters/github.ts'
 import { installDependencies } from '../adapters/program-install.ts'
 import { programRoot } from '../adapters/relocation.ts'
-import { deployCaller } from '../domain/deploy-caller.ts'
+import { deployCaller, releaseCallerState } from '../domain/deploy-caller.ts'
 import { publishesToNpm } from '../domain/deploy-commands.ts'
 import { short } from '../domain/deploy-selection.ts'
 import { renderFailure } from '../domain/deploy-summary.ts'
@@ -133,11 +133,16 @@ export async function prepareRelease(
 	refuseUnlessGatePermits(event, subject.deployable)
 	if (isExternalOwner(event.owner)) {
 		const { path, content } = deployCaller(event.owner)
+		const state = releaseCallerState(
+			await readFileAt(api, path, event.headSha),
+			content,
+		)
 		if (
 			event.defaultBranch !== DEPLOY_BRANCH ||
 			optionalVariable('GITHUB_WORKFLOW_REF') !==
 				`${event.owner}/${event.repository}/${path}@${event.ref}` ||
-			(await readFileAt(api, path, event.headSha)) !== content
+			state === 'missing' ||
+			state === 'changed'
 		) {
 			throw new Error(
 				`External releases require main and the canonical ${path}`,

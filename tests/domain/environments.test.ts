@@ -26,7 +26,7 @@ import { subjectFor, subjectsOf } from '../../src/domain/subject.ts'
 
 describe('environment catalogue, Tailscale tags, and GitHub environment setup', () => {
 	it('maps every environment to its GitHub env, Infisical env, suffix, gate defaults, and Tailscale tags', () => {
-		expect(DEPLOY_ENVIRONMENTS).toEqual(['dev', 'staging', 'production'])
+		expect(DEPLOY_ENVIRONMENTS).toEqual(['dev', 'production'])
 		expect(ENVIRONMENT_SPECS.dev).toMatchObject({
 			githubEnvironment: 'development',
 			vaultEnvironment: 'dev',
@@ -34,15 +34,6 @@ describe('environment catalogue, Tailscale tags, and GitHub environment setup', 
 			serverTag: 'tag:server-dev',
 			suffix: '-dev',
 			defaultApproval: false,
-			allowsApprovalOptOut: false,
-		})
-		expect(ENVIRONMENT_SPECS.staging).toMatchObject({
-			githubEnvironment: 'staging',
-			vaultEnvironment: 'staging',
-			ciTag: 'tag:ci-staging',
-			serverTag: 'tag:server-staging',
-			suffix: '-staging',
-			defaultApproval: true,
 			allowsApprovalOptOut: false,
 		})
 		expect(ENVIRONMENT_SPECS.production).toMatchObject({
@@ -56,13 +47,12 @@ describe('environment catalogue, Tailscale tags, and GitHub environment setup', 
 		})
 		expect(environmentName('canary', 'production')).toBe('canary')
 		expect(environmentName('canary', 'dev')).toBe('canary-dev')
-		expect(environmentName('canary', 'staging')).toBe('canary-staging')
 		expect(decodeDeployEnvironment('dev', 'RELEASE_ENVIRONMENT')).toBe(
 			'dev',
 		)
 		expect(() =>
-			decodeDeployEnvironment('preview', 'RELEASE_ENVIRONMENT'),
-		).toThrow(/dev, staging, production/)
+			decodeDeployEnvironment('staging', 'RELEASE_ENVIRONMENT'),
+		).toThrow(/dev, production/)
 	})
 
 	it('derives deterministic Tailscale server tags for dedicated and shared multi-environment VPSs', () => {
@@ -71,15 +61,10 @@ describe('environment catalogue, Tailscale tags, and GitHub environment setup', 
 			'tag:server-dev',
 			'tag:server-prod',
 		])
-		expect(serverTagsFor(['staging', 'dev', 'production'])).toEqual([
-			'tag:server-dev',
-			'tag:server-staging',
-			'tag:server-prod',
-		])
 	})
 
 	it('computes the GitHub environment setup plan and enforces push vs workflow_dispatch release gates', () => {
-		expect(DISPATCH_ENVIRONMENTS).toEqual(['staging', 'production'])
+		expect(DISPATCH_ENVIRONMENTS).toEqual(['production'])
 		expect(callerState(DEPLOY_CALLER)).toBe('in place')
 		expect(DEPLOY_CALLER).toContain('workflow_dispatch:')
 		expect(DEPLOY_CALLER).toContain("if: github.event_name == 'push'")
@@ -87,12 +72,10 @@ describe('environment catalogue, Tailscale tags, and GitHub environment setup', 
 		expect(
 			environmentSetupPlan([
 				{ environment: 'dev' },
-				{ environment: 'staging' },
 				{ environment: 'production' },
 			]),
 		).toEqual([
 			{ environment: 'dev', githubEnvironment: 'development' },
-			{ environment: 'staging', githubEnvironment: 'staging' },
 			{ environment: 'production', githubEnvironment: 'production' },
 		])
 
@@ -138,7 +121,7 @@ describe('environment catalogue, Tailscale tags, and GitHub environment setup', 
 			/Only main deploys/,
 		)
 
-		// Push deploys auto targets (dev, production with approval=false) and gates staging/production.
+		// Push deploys auto targets (dev, production with approval=false) and gates production.
 		expect(
 			gateReason(pushMain, { environment: 'dev', approval: false }),
 		).toBeUndefined()
@@ -169,18 +152,11 @@ describe('environment catalogue, Tailscale tags, and GitHub environment setup', 
 		expect(
 			gateReason(dispatchProd, { environment: 'dev', approval: false }),
 		).toContain('not targeted by this production dispatch')
-		expect(() =>
-			refuseUnlessGatePermits(dispatchProd, {
-				name: 'canary-staging',
-				environment: 'staging',
-				approval: true,
-			}),
-		).toThrow(/refused by release gate/)
 	})
 })
 
 describe('multi-environment Worker and Hetzner declarations', () => {
-	it('expands a Worker with opt-in dev/staging, per-env vars, and production approval opt-out', () => {
+	it('expands a Worker with opt-in dev, per-env vars, and production approval opt-out', () => {
 		const subjects = subjectsOf('canary', '.', {
 			manifest: { name: 'canary' },
 			toml: {
@@ -194,7 +170,6 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 						domain: 'dev.canary.nextnode.fr',
 						vars: { LOG_LEVEL: 'debug' },
 					},
-					staging: {},
 					production: {
 						domain: 'canary.nextnode.fr',
 						approval: false,
@@ -213,14 +188,6 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 				package: 'canary',
 			},
 			{
-				name: 'canary-staging',
-				kind: 'worker',
-				environment: 'staging',
-				approval: true,
-				directory: '.',
-				package: 'canary',
-			},
-			{
 				name: 'canary',
 				kind: 'worker',
 				environment: 'production',
@@ -230,19 +197,15 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 			},
 		])
 
-		const [dev, staging, prod] = subjects
+		const [dev, prod] = subjects
 		expect(dev?.resources.databases).toEqual([
 			{ binding: 'DB', name: 'canary-dev-db' },
-		])
-		expect(staging?.resources.databases).toEqual([
-			{ binding: 'DB', name: 'canary-staging-db' },
 		])
 		expect(prod?.resources.databases).toEqual([
 			{ binding: 'DB', name: 'canary-db' },
 		])
 		if (
 			dev?.declaration.kind !== 'worker' ||
-			staging?.declaration.kind !== 'worker' ||
 			prod?.declaration.kind !== 'worker'
 		) {
 			throw new Error('expected worker declarations')
@@ -251,7 +214,6 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 			SHARED: 'yes',
 			LOG_LEVEL: 'debug',
 		})
-		expect(staging.declaration.domain).toBeUndefined()
 		expect(prod.declaration.variables).toEqual({
 			SHARED: 'yes',
 			LOG_LEVEL: 'info',
@@ -259,7 +221,7 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 		expect(prod.declaration.approval).toBe(false)
 	})
 
-	it('refuses approval on dev/staging, duplicate domains across environments, and secret shadowing in env vars', () => {
+	it('refuses a staging target, approval on dev, duplicate domains across environments, and secret shadowing in env vars', () => {
 		expect(() =>
 			decodeNextnodeToml(
 				{
@@ -334,10 +296,6 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 				r2_buckets: [{ binding: 'MEDIA', public_subdomain: 'cdn' }],
 				environments: {
 					dev: { domain: 'dev.canary-hetzner.nextnode.fr' },
-					staging: {
-						vps: 'staging-only',
-						domain: 'staging.canary-hetzner.nextnode.fr',
-					},
 					production: {
 						domain: 'canary-hetzner.nextnode.fr',
 						approval: false,
@@ -359,28 +317,16 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 					},
 				},
 			},
-			'staging-only': {
-				environments: ['staging'],
-				location: 'hel1',
-				server_type: 'cx23',
-				repositories: {
-					'1486808688': {
-						staging: ['staging.canary-hetzner.nextnode.fr'],
-					},
-				},
-			},
 		}
 
-		const [dev, staging, prod] = subjects
+		const [dev, prod] = subjects
 		if (
 			dev?.declaration.kind !== 'hetzner' ||
-			staging?.declaration.kind !== 'hetzner' ||
 			prod?.declaration.kind !== 'hetzner'
 		) {
 			throw new Error('expected hetzner declarations')
 		}
 		const devDeclaration = dev.declaration
-		const stagingDeclaration = staging.declaration
 		const prodDeclaration = prod.declaration
 
 		expect(dev.deployable.name).toBe('canary-hetzner-dev')
@@ -415,23 +361,6 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 			location: 'hel1',
 			serverType: 'cx23',
 		})
-		expect(
-			assignedVps(
-				vpsConfig,
-				'1486808688',
-				staging.deployable,
-				stagingDeclaration,
-			).environments,
-		).toEqual(['staging'])
-
-		// Staging cannot target the dev+production shared VPS.
-		expect(() =>
-			assignedVps(vpsConfig, '1486808688', staging.deployable, {
-				...stagingDeclaration,
-				vps: 'shared-1',
-			}),
-		).toThrow(/and not staging/)
-
 		// Dev cannot claim the production hostname even on the shared VPS.
 		expect(() =>
 			assignedVps(vpsConfig, '1486808688', dev.deployable, {
@@ -507,7 +436,6 @@ describe('multi-environment Worker and Hetzner declarations', () => {
 			declared: ['apps/web', 'apps/api', 'apps/admin'],
 		})
 		expect(JSON.parse(outputs.release_dev)).toHaveLength(2)
-		expect(JSON.parse(outputs.release_staging)).toHaveLength(0)
 		expect(JSON.parse(outputs.release_production)).toHaveLength(3)
 		expect(JSON.parse(outputs.builds)).toHaveLength(5)
 	})

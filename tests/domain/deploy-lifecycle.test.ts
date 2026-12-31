@@ -309,7 +309,6 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			node: '',
 			builds: '[]',
 			release_dev: '[]',
-			release_staging: '[]',
 			release_production: '[]',
 		})
 		expect(verifyOutputs('/tmp/prog', 'vault', false)).toEqual({
@@ -347,7 +346,6 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			{ ...deployable, executor: 'pnpm', siblings: [] },
 		])
 		expect(out.release_dev).toBe('[]')
-		expect(out.release_staging).toBe('[]')
 
 		expect(markdownTable(['A', 'B'], [['1', '2']])).toEqual([
 			'| A | B |',
