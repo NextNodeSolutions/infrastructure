@@ -41,11 +41,12 @@ async function readExisting(
 export async function captureSchedules(
 	target: ManagedSchedules,
 	hasPreviousDeployment: boolean,
-): Promise<readonly string[]> {
+): Promise<ScheduleSnapshot> {
 	try {
-		return hasPreviousDeployment
+		const previous = hasPreviousDeployment
 			? await readExisting(target)
 			: ((await target.read()) ?? [])
+		return { target, previous }
 	} catch (error: unknown) {
 		throw new Error(
 			`Could not capture cron schedules before upload: ${causeOf(error)}`,
@@ -64,11 +65,16 @@ function expectSchedules(
 	)
 }
 
-async function restoreSchedules({
-	target,
-	previous,
-	confirmActive,
-}: Reconciliation): Promise<string> {
+async function verifySchedules(
+	{ target, confirmActive }: Reconciliation,
+	expected: readonly string[],
+): Promise<void> {
+	expectSchedules(await readExisting(target), expected)
+	await confirmActive()
+}
+
+async function restoreSchedules(input: Reconciliation): Promise<string> {
+	const { target, previous } = input
 	let writeFailure: string | undefined
 	try {
 		await target.replace(previous)
@@ -76,8 +82,7 @@ async function restoreSchedules({
 		writeFailure = `Schedule restore request failed: ${causeOf(error)}`
 	}
 	try {
-		expectSchedules(await readExisting(target), previous)
-		await confirmActive()
+		await verifySchedules(input, previous)
 	} catch (error: unknown) {
 		const failure = `Could not verify previous cron schedules: ${causeOf(error)}`
 		throw new Error(
@@ -138,8 +143,7 @@ export async function reconcileSchedules(
 	}
 	try {
 		await target.replace(target.desired)
-		expectSchedules(await readExisting(target), target.desired)
-		await confirmActive()
+		await verifySchedules(input, target.desired)
 		return {
 			kind: 'verified',
 			summary: target.desired.length

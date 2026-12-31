@@ -134,6 +134,16 @@ export function servesUploadedVersion(
 	])
 }
 
+export function matchesAttempted(
+	active: ServingRevision,
+	{ version, deploymentId }: AttemptedRelease,
+): boolean {
+	return (
+		servesUploadedVersion(active, version) &&
+		(!deploymentId || active.id === deploymentId)
+	)
+}
+
 function formatDistribution(distribution: readonly TrafficSlice[]): string {
 	return distribution
 		.map(({ version, percentage }) => `\`${version}\` (${percentage}%)`)

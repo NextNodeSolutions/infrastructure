@@ -6,11 +6,12 @@ import {
 	formatRevision,
 	formatRevisionPlain,
 	healthBudgetMs,
+	matchesAttempted,
 	MS_PER_SECOND,
 	servesUploadedVersion,
 } from '../domain/release-policy.ts'
 
-import { matchesAttempted, rollbackRelease } from './release-rollback.ts'
+import { rollbackRelease } from './release-rollback.ts'
 import { captureSchedules, reconcileSchedules } from './release-schedules.ts'
 
 import type { HealthCheckOptions } from '../adapters/health.ts'
@@ -131,19 +132,18 @@ async function verifyDeploymentHealth(
 
 async function confirmUploadedServes(
 	target: ReleaseTarget,
-	version: string,
-	attemptedDeploymentId: string | undefined,
-): Promise<ServingRevision> {
+	attempted: AttemptedRelease,
+): Promise<string> {
 	const active = await target.currentServing()
-	if (active && matchesAttempted(active, version, attemptedDeploymentId)) {
+	if (active && matchesAttempted(active, attempted)) {
 		writeLog(
 			`Verified active deployment after release: ${formatRevisionPlain(active)}`,
 		)
-		return active
+		return active.id
 	}
 	const observed = active ? formatRevisionPlain(active) : 'none'
 	throw new Error(
-		`Refusing to mark release healthy: active deployment (${observed}) does not match uploaded version ${version}`,
+		`Refusing to mark release healthy: active deployment (${observed}) does not match uploaded version ${attempted.version}`,
 	)
 }
 
@@ -167,11 +167,7 @@ async function finalizeSchedules(
 		reconcileSchedules({
 			...schedules,
 			confirmActive: async () => {
-				await confirmUploadedServes(
-					target,
-					attempted.version,
-					attempted.deploymentId,
-				)
+				await confirmUploadedServes(target, attempted)
 			},
 		}),
 	)
@@ -192,16 +188,12 @@ async function confirmRelease(
 	schedules: ScheduleSnapshot | undefined,
 ): Promise<ReleasedRevision> {
 	const { target, attempted, previous } = attempt
-	const { url, version, deploymentId } = attempted
-	const active = await confirmUploadedServes(target, version, deploymentId)
-	const confirmed = {
-		...attempt,
-		attempted: { ...attempted, deploymentId: active.id },
-	}
+	const deploymentId = await confirmUploadedServes(target, attempted)
+	const confirmed = { ...attempt, attempted: { ...attempted, deploymentId } }
 	return {
-		url,
-		version,
-		deploymentId: active.id,
+		url: attempted.url,
+		version: attempted.version,
+		deploymentId,
 		previousSummary: previous
 			? formatRevision(previous)
 			: 'none (first deployment)',
@@ -223,10 +215,10 @@ export async function executeDirectRelease(
 		restoredHealthPath,
 	} = request
 	const previous = await captureServing(target)
-	const schedules = target.schedules && {
-		target: target.schedules,
-		previous: await captureSchedules(target.schedules, Boolean(previous)),
-	}
+	const hasPrevious = Boolean(previous)
+	const schedules =
+		target.schedules &&
+		(await captureSchedules(target.schedules, hasPrevious))
 	const deployed = await target.deploy()
 	const healthUrl = `${deployed.url}${healthPath}`
 	const attempted: AttemptedRelease = {
@@ -246,7 +238,7 @@ export async function executeDirectRelease(
 		{
 			healthUrl,
 			isFirstHostnameAttachment,
-			hasPrevious: Boolean(previous),
+			hasPrevious,
 		},
 		checkHealth,
 	)

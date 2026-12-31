@@ -42,11 +42,13 @@ export function ask(
 	})
 }
 
-function reasonsOf(reply: Reply): string {
+function errorsOf(reply: Reply): readonly Fields[] {
 	const errors = refusalFieldsOf(reply)?.errors
-	if (!Array.isArray(errors)) return ''
-	return decode
-		.records({ errors }, 'errors')
+	return Array.isArray(errors) ? decode.recordList(errors, 'errors') : []
+}
+
+function reasonsOf(reply: Reply): string {
+	return errorsOf(reply)
 		.map(error => String(error.message))
 		.join('; ')
 }
@@ -69,12 +71,10 @@ export function workerScriptPath(account: Account, worker: string): string {
 const WORKER_NOT_FOUND_CODE = 10007
 
 export function isWorkerNotFound(reply: Reply): boolean {
-	if (reply.status !== NOT_FOUND) return false
-	const errors = refusalFieldsOf(reply)?.errors
-	if (!Array.isArray(errors)) return false
-	return decode
-		.records({ errors }, 'errors')
-		.some(error => error.code === WORKER_NOT_FOUND_CODE)
+	return (
+		reply.status === NOT_FOUND &&
+		errorsOf(reply).some(error => error.code === WORKER_NOT_FOUND_CODE)
+	)
 }
 
 export async function workerVersionMessage(

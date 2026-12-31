@@ -5,10 +5,10 @@ import {
 	formatDistributionPlain,
 	formatRevisionPlain,
 	HEALTH_BUDGET_MS,
+	matchesAttempted,
 	MS_PER_SECOND,
 	rollbackMessage,
 	sameDistribution,
-	servesUploadedVersion,
 } from '../domain/release-policy.ts'
 
 import type {
@@ -31,15 +31,6 @@ export type RollbackContext = {
 
 type ContextWithPrevious = Omit<RollbackContext, 'previous'> & {
 	readonly previous: ServingRevision
-}
-
-export function matchesAttempted(
-	active: ServingRevision,
-	version: string,
-	attemptedDeploymentId: string | undefined,
-): boolean {
-	if (!servesUploadedVersion(active, version)) return false
-	return !attemptedDeploymentId || active.id === attemptedDeploymentId
 }
 
 async function confirmFailedRevisionServes(
@@ -65,10 +56,7 @@ async function confirmFailedRevisionServes(
 			? `Active deployment before rollback: ${formatRevisionPlain(active)}`
 			: 'No active deployment found before rollback',
 	)
-	if (
-		!active ||
-		!matchesAttempted(active, attempted.version, attempted.deploymentId)
-	) {
+	if (!active || !matchesAttempted(active, attempted)) {
 		writeLog(
 			`Active deployment does not match failed upload ${attempted.version}; aborting rollback`,
 		)
@@ -155,21 +143,20 @@ async function verifyRestoredHealth(
 	context: ContextWithPrevious,
 	verified: ServingRevision,
 ): Promise<never> {
+	const { previous, attempted, issue } = context
+	const outcome = { previous, attempted, issue, restored: verified }
 	const path = await context
 		.restoredHealthPath(verified)
 		.catch((error: unknown): never => {
 			const reason = causeOf(error)
 			writeLog(`Post-rollback health check unavailable: ${reason}`)
 			throw releaseFailure({
+				...outcome,
 				kind: 'restored-health-unavailable',
-				previous: context.previous,
-				attempted: context.attempted,
-				restored: verified,
-				issue: context.issue,
 				reason,
 			})
 		})
-	const restoredHealthUrl = `${context.attempted.url}${path}`
+	const restoredHealthUrl = `${attempted.url}${path}`
 	writeLog(
 		`Probing restored deployment at ${restoredHealthUrl} (${HEALTH_BUDGET_MS / MS_PER_SECOND}s budget)`,
 	)
@@ -179,11 +166,8 @@ async function verifyRestoredHealth(
 	})
 	if (!recovery.ok) {
 		throw releaseFailure({
+			...outcome,
 			kind: 'restored-unhealthy',
-			previous: context.previous,
-			attempted: context.attempted,
-			restored: verified,
-			issue: context.issue,
 			recoveryHealthFailure: recovery.failure,
 		})
 	}
@@ -191,11 +175,8 @@ async function verifyRestoredHealth(
 		`Rollback verified: ${formatRevisionPlain(verified)} serving and ${restoredHealthUrl} answered HTTP ${recovery.status}`,
 	)
 	throw releaseFailure({
+		...outcome,
 		kind: 'restored',
-		previous: context.previous,
-		attempted: context.attempted,
-		restored: verified,
-		issue: context.issue,
 		restoredHealthUrl,
 		restoredStatus: recovery.status,
 	})
