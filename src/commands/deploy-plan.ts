@@ -8,7 +8,7 @@ import { takeGitHub } from '../adapters/github-api.ts'
 import { annotateWarning, writeSummary } from '../adapters/github.ts'
 import { isRegistered } from '../adapters/npm.ts'
 import { programRoot } from '../adapters/relocation.ts'
-import { deployCaller, releaseCallerState } from '../domain/deploy-caller.ts'
+import { callerState, deployCaller } from '../domain/deploy-caller.ts'
 import { publishesToNpm } from '../domain/deploy-commands.ts'
 import {
 	callerRefusal,
@@ -31,17 +31,8 @@ import type { NpmSetupRow } from '../domain/npm-setup.ts'
 // so a pull request that would merge anything else into the default branch fails here.
 function refuseUnlessCaller(project: string, owner: string): void {
 	const { path, content } = deployCaller(owner)
-	const state = releaseCallerState(
-		readOptionalFile(join(project, path)),
-		content,
-	)
+	const state = callerState(readOptionalFile(join(project, path)), content)
 	if (state === 'in place') return
-	if (state === 'legacy') {
-		annotateWarning(
-			`Update ${path} to remove the retired staging dispatch option.`,
-		)
-		return
-	}
 	writeSummary(renderCallerFix(state, path, content))
 	throw refusal(path, callerRefusal(state))
 }
