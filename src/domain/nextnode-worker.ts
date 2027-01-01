@@ -1,3 +1,4 @@
+import { decodeCrons } from './nextnode-crons.ts'
 import {
 	decodeBinding,
 	decodeVariables,
@@ -27,6 +28,7 @@ export const WORKER_KEYS = [
 	'compatibility_flags',
 	'assets',
 	'cache',
+	'triggers',
 	'vars',
 	'secrets',
 	'd1_databases',
@@ -41,7 +43,6 @@ const ASSET_OPTIONS = [
 ] as const
 const DEFAULT_HEALTH_PATH = '/'
 const COMPATIBILITY_DATE = /^\d{4}-\d{2}-\d{2}$/
-
 type WorkerCore = {
 	readonly main: string | undefined
 	readonly assets: Assets | undefined
@@ -100,6 +101,7 @@ export function decodeWorker(
 		compatibilityFlags: decode.strings(fields, 'compatibility_flags'),
 		assets,
 		cache,
+		crons: decodeCrons(fields, main, decoding),
 		variables,
 		secrets,
 		databases,

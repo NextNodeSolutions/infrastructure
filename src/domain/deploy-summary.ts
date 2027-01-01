@@ -4,7 +4,7 @@ import { DEPLOY_ENVIRONMENTS } from './environment.ts'
 import { markdownTable } from './markdown-table.ts'
 import { DEPLOY_WORKFLOW_PATH } from './platform.ts'
 import { causeOf } from './refusal.ts'
-import { ReleaseFailure } from './release-failure.ts'
+import { ReleaseFailure, WorkerTagFailure } from './release-failure.ts'
 
 import type { WorkerDeclaration } from './declaration.ts'
 import type { CallerState } from './deploy-caller.ts'
@@ -215,11 +215,21 @@ export function renderJobFailure(
 	name: string,
 	failure: unknown,
 ): string {
-	if (!(failure instanceof ReleaseFailure)) {
+	if (
+		!(
+			failure instanceof ReleaseFailure ||
+			failure instanceof WorkerTagFailure
+		)
+	) {
 		return renderFailure(job, name, causeOf(failure))
 	}
+	const outcome =
+		failure instanceof WorkerTagFailure ||
+		failure.outcome.kind === 'schedules-unverified'
+			? 'release could not be verified'
+			: 'was not deployed'
 	return [
-		renderFacts(`### \`${name}\` was not deployed`, failure.facts),
+		renderFacts(`### \`${name}\` ${outcome}`, failure.facts),
 		failure.next,
 		'',
 	].join('\n')

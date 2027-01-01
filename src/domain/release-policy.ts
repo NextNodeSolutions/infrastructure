@@ -37,59 +37,60 @@ export type AttemptedRelease = {
 	readonly deploymentId: string | undefined
 }
 
-export type RollbackOutcome =
+export type ScheduleFailure = {
+	readonly reason: string
+	readonly recovery: string
+}
+
+export type ReleaseIssue =
+	| { readonly kind: 'health'; readonly failure: HealthFailure }
+	| { readonly kind: 'schedules'; readonly failure: ScheduleFailure }
+
+export type RollbackOutcome = {
+	readonly attempted: AttemptedRelease
+	readonly issue: ReleaseIssue
+} & (
+	| { readonly kind: 'no-previous' }
 	| {
-			readonly kind: 'no-previous'
-			readonly attempted: AttemptedRelease
-			readonly healthFailure: HealthFailure
+			readonly kind: 'schedules-unverified'
+			readonly previous: ServingRevision | undefined
 	  }
 	| {
 			readonly kind: 'drifted'
 			readonly previous: ServingRevision
-			readonly attempted: AttemptedRelease
 			readonly observed: ServingRevision | undefined
-			readonly healthFailure: HealthFailure
 	  }
 	| {
 			readonly kind: 'restore-failed'
 			readonly previous: ServingRevision
-			readonly attempted: AttemptedRelease
-			readonly healthFailure: HealthFailure
 			readonly restoreError: string
 	  }
 	| {
 			readonly kind: 'restore-unverified'
 			readonly previous: ServingRevision
-			readonly attempted: AttemptedRelease
 			readonly restoredId: string
 			readonly observed: ServingRevision | undefined
-			readonly healthFailure: HealthFailure
 	  }
 	| {
 			readonly kind: 'restored-health-unavailable'
-			readonly attempted: AttemptedRelease
 			readonly previous: ServingRevision
 			readonly restored: ServingRevision
-			readonly healthFailure: HealthFailure
 			readonly reason: string
 	  }
 	| {
 			readonly kind: 'restored-unhealthy'
 			readonly previous: ServingRevision
-			readonly attempted: AttemptedRelease
 			readonly restored: ServingRevision
-			readonly healthFailure: HealthFailure
 			readonly recoveryHealthFailure: HealthFailure
 	  }
 	| {
 			readonly kind: 'restored'
 			readonly previous: ServingRevision
-			readonly attempted: AttemptedRelease
 			readonly restored: ServingRevision
-			readonly healthFailure: HealthFailure
 			readonly restoredHealthUrl: string
 			readonly restoredStatus: number
 	  }
+)
 
 export function healthBudgetMs(isFirstHostnameAttachment: boolean): number {
 	return isFirstHostnameAttachment
@@ -133,6 +134,16 @@ export function servesUploadedVersion(
 	])
 }
 
+export function matchesAttempted(
+	active: ServingRevision,
+	{ version, deploymentId }: AttemptedRelease,
+): boolean {
+	return (
+		servesUploadedVersion(active, version) &&
+		(!deploymentId || active.id === deploymentId)
+	)
+}
+
 function formatDistribution(distribution: readonly TrafficSlice[]): string {
 	return distribution
 		.map(({ version, percentage }) => `\`${version}\` (${percentage}%)`)
@@ -155,8 +166,14 @@ export function formatRevisionPlain(revision: ServingRevision): string {
 	return `${revision.id} (${formatDistributionPlain(revision.distribution)})`
 }
 
-export function rollbackMessage(commit: string, failedVersion: string): string {
-	return `Automatic rollback after failed health check for ${short(commit)} (${failedVersion})`.slice(
+export function rollbackMessage(
+	commit: string,
+	failedVersion: string,
+	cause: ReleaseIssue['kind'] = 'health',
+): string {
+	const step =
+		cause === 'health' ? 'health check' : 'cron schedule reconciliation'
+	return `Automatic rollback after failed ${step} for ${short(commit)} (${failedVersion})`.slice(
 		0,
 		MAX_ROLLBACK_MESSAGE,
 	)
