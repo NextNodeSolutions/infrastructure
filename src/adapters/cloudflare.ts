@@ -1,9 +1,17 @@
 import { createHash } from 'node:crypto'
 
 import { STATE_BUCKET } from '../domain/platform.ts'
-import { FULL_TRAFFIC_PERCENT } from '../domain/release-policy.ts'
+import { causeOf } from '../domain/refusal.ts'
 
-import { ask, decode, refused, resultOf, resultsOf } from './cloudflare-api.ts'
+import {
+	ask,
+	decode,
+	isWorkerNotFound,
+	refused,
+	resultOf,
+	resultsOf,
+	workerScriptPath,
+} from './cloudflare-api.ts'
 import { hasBucket } from './cloudflare-stores.ts'
 import { maskSecret } from './github.ts'
 import {
@@ -16,18 +24,13 @@ import {
 
 import type { Fields } from '../domain/decode.ts'
 import type { Zone } from '../domain/hostname.ts'
-import type {
-	ServingRevision,
-	TrafficDistribution,
-	TrafficSlice,
-} from '../domain/release-policy.ts'
 import type { Account } from './cloudflare-api.ts'
 import type { Reply } from './http.ts'
 
 const ZONES_PER_PAGE = 50
-const PERCENTAGE_STRATEGY = 'percentage'
-const DEPLOYMENT_STRATEGIES = [PERCENTAGE_STRATEGY] as const
-const WORKER_NOT_FOUND_CODE = 10007
+const FIRST_CLIENT_ERROR = 400
+const REQUEST_TIMEOUT = 408
+const CLIENT_CLOSED_REQUEST = 499
 
 export type StateKeys = {
 	readonly accessKeyId: string
@@ -79,6 +82,13 @@ export async function workerTags(
 	return Array.isArray(settings.tags) ? decode.strings(settings, 'tags') : []
 }
 
+function confirmedFields(reply: Reply, action: string): Fields {
+	if (!isSuccess(reply)) throw refused(reply, action)
+	const fields = fieldsOf(reply, 'Cloudflare')
+	if (fields.success !== true) throw refused(reply, action)
+	return fields
+}
+
 export async function tagWorker(
 	account: Account,
 	worker: string,
@@ -87,97 +97,62 @@ export async function tagWorker(
 	const reply = await ask(account, 'PATCH', settingsOf(account, worker), {
 		tags,
 	})
-	if (!isSuccess(reply)) throw refused(reply, `tag ${worker}`)
+	confirmedFields(reply, `tag ${worker}`)
 }
 
-function deploymentsOf(account: Account, worker: string): string {
-	return `/accounts/${account.id}/workers/scripts/${encodeURIComponent(worker)}/deployments`
-}
-
-function decodeSlice(entry: Fields): TrafficSlice {
-	const version = decode.string(entry, 'version_id')
-	const percentage = decode.number(entry, 'percentage')
-	if (
-		!Number.isFinite(percentage) ||
-		percentage <= 0 ||
-		percentage > FULL_TRAFFIC_PERCENT
-	) {
-		throw new Error(
-			`Cloudflare: deployment percentage for ${version} must be between 0 and ${FULL_TRAFFIC_PERCENT}`,
-		)
-	}
-	return { version, percentage }
-}
-
-function decodeDeployment(fields: Fields): ServingRevision {
-	decode.oneOf(fields, 'strategy', DEPLOYMENT_STRATEGIES)
-	const [first, ...rest] = decode.records(fields, 'versions').map(decodeSlice)
-	if (!first) {
-		throw new Error('Cloudflare: deployment versions must not be empty')
-	}
-	const distribution: TrafficDistribution = [first, ...rest]
-	return { id: decode.string(fields, 'id'), distribution }
-}
-
-function isWorkerNotFound(reply: Reply): boolean {
-	if (reply.status !== NOT_FOUND) return false
-	const errors = refusalFieldsOf(reply)?.errors
-	if (!Array.isArray(errors)) return false
-	return decode
-		.records({ errors }, 'errors')
-		.some(error => error.code === WORKER_NOT_FOUND_CODE)
-}
-
-// The first entry of Cloudflare's deployment list is the active serving deployment.
-// HTTP 404 with Cloudflare code 10007 means the Worker does not exist yet.
-export async function currentWorkerDeployment(
+export async function readWorkerSchedules(
 	account: Account,
 	worker: string,
-): Promise<ServingRevision | undefined> {
-	const reply = await ask(account, 'GET', deploymentsOf(account, worker))
+): Promise<readonly string[] | undefined> {
+	const reply = await ask(
+		account,
+		'GET',
+		`${workerScriptPath(account, worker)}/schedules`,
+	)
 	if (isWorkerNotFound(reply)) return undefined
-	const payload = resultOf(
-		reply,
-		`read the deployments of ${worker}`,
-		'the deployments',
-	)
-	const [active] = decode.records(payload, 'deployments')
-	if (!active) return undefined
-	return decodeDeployment(active)
+	const fields = confirmedFields(reply, `read cron schedules of ${worker}`)
+	const schedulePayload = decode.record(fields.result, 'the schedules result')
+	return decode
+		.recordList(schedulePayload.schedules, 'schedules')
+		.map(entry => decode.string(entry, 'cron'))
 }
 
-export type WorkerRestore = {
-	readonly target: ServingRevision
-	readonly message: string
-	readonly isForced: boolean
-}
+export type ScheduleWrite =
+	| { readonly kind: 'applied' }
+	| { readonly kind: 'refused' | 'unknown'; readonly reason: string }
 
-// Restores the exact captured version(s) and split. Cloudflare refuses, with code 10220,
-// to restore a version whose secrets changed since, unless the restore is forced.
-// Returns the created deployment ID; the caller reads back the active deployment via
-// GET to verify both the ID and full traffic distribution.
-export async function restoreWorkerDeployment(
+export async function replaceWorkerSchedules(
 	account: Account,
 	worker: string,
-	{ target, message, isForced }: WorkerRestore,
-): Promise<string> {
-	const path = `${deploymentsOf(account, worker)}${isForced ? '?force=true' : ''}`
-	const reply = await ask(account, 'POST', path, {
-		strategy: PERCENTAGE_STRATEGY,
-		versions: target.distribution.map(({ version, percentage }) => ({
-			version_id: version,
-			percentage,
-		})),
-		annotations: {
-			'workers/message': message,
-		},
-	})
-	const created = resultOf(
-		reply,
-		`restore the deployment of ${worker}`,
-		'the deployment',
-	)
-	return decode.string(created, 'id')
+	crons: readonly string[],
+): Promise<ScheduleWrite> {
+	const path = `${workerScriptPath(account, worker)}/schedules`
+	const action = `replace cron schedules of ${worker}`
+	try {
+		const reply = await ask(
+			account,
+			'PUT',
+			path,
+			crons.map(cron => ({ cron })),
+		)
+		const success = refusalFieldsOf(reply)?.success
+		if (isSuccess(reply) && success === true) return { kind: 'applied' }
+		const clientRefusal =
+			reply.status >= FIRST_CLIENT_ERROR &&
+			reply.status < CLIENT_CLOSED_REQUEST &&
+			reply.status !== REQUEST_TIMEOUT
+		const reason = refused(reply, action).message
+		const kind =
+			success === false && (isSuccess(reply) || clientRefusal)
+				? 'refused'
+				: 'unknown'
+		return { kind, reason }
+	} catch (error: unknown) {
+		return {
+			kind: 'unknown',
+			reason: `Could not ${action}: ${causeOf(error)}`,
+		}
+	}
 }
 
 function pageCountOf(reply: Reply): number {

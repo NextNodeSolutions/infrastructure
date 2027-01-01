@@ -398,6 +398,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			compatibilityFlags: [],
 			assets: { directory: 'dist', options: {} },
 			cache: undefined,
+			crons: undefined,
 			variables: {},
 			secrets: [],
 			databases: [
@@ -425,6 +426,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			compatibilityFlags: [],
 			assets: { directory: 'dist', options: {} },
 			cache: undefined,
+			crons: undefined,
 			variables: {},
 			secrets: [],
 			databases: [],
@@ -442,6 +444,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			compatibilityFlags: [],
 			assets: undefined,
 			cache: undefined,
+			crons: undefined,
 			variables: {},
 			secrets: [],
 			databases: [],
@@ -563,8 +566,9 @@ describe('release policy and rollback failure reporting', () => {
 	})
 
 	it('produces structured ReleaseFailure reports for every rollback outcome', () => {
+		const issue = { kind: 'health', failure: healthFailure } as const
 		const outcomes: readonly RollbackOutcome[] = [
-			{ kind: 'no-previous', attempted, healthFailure },
+			{ kind: 'no-previous', attempted, issue },
 			{
 				kind: 'drifted',
 				previous,
@@ -573,13 +577,13 @@ describe('release policy and rollback failure reporting', () => {
 					id: 'dep-other',
 					distribution: [{ version: 'v3', percentage: 100 }],
 				},
-				healthFailure,
+				issue,
 			},
 			{
 				kind: 'restore-failed',
 				previous,
 				attempted,
-				healthFailure,
+				issue,
 				restoreError: 'Cloudflare 500',
 			},
 			{
@@ -588,14 +592,14 @@ describe('release policy and rollback failure reporting', () => {
 				attempted,
 				restoredId: 'dep-rb',
 				observed: undefined,
-				healthFailure,
+				issue,
 			},
 			{
 				kind: 'restored-health-unavailable',
 				previous,
 				attempted,
 				restored: { id: 'dep-rb', distribution: previous.distribution },
-				healthFailure,
+				issue,
 				reason: 'the Worker version has no NextNode commit message',
 			},
 			{
@@ -603,7 +607,7 @@ describe('release policy and rollback failure reporting', () => {
 				previous,
 				attempted,
 				restored: { id: 'dep-rb', distribution: previous.distribution },
-				healthFailure,
+				issue,
 				recoveryHealthFailure: {
 					...healthFailure,
 					lastAnswer: 'HTTP 500',
@@ -614,7 +618,7 @@ describe('release policy and rollback failure reporting', () => {
 				previous,
 				attempted,
 				restored: { id: 'dep-rb', distribution: previous.distribution },
-				healthFailure,
+				issue,
 				restoredHealthUrl: 'https://dev.nextnode.fr/previous-health',
 				restoredStatus: 200,
 			},
@@ -642,7 +646,7 @@ describe('release policy and rollback failure reporting', () => {
 		const withoutDeploymentId = releaseFailure({
 			kind: 'no-previous',
 			attempted: { ...attempted, deploymentId: undefined },
-			healthFailure,
+			issue,
 		})
 		expect(
 			withoutDeploymentId.facts.some(

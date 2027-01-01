@@ -31,6 +31,7 @@ export type WorkerDeclaration = {
 	readonly compatibilityFlags: readonly string[]
 	readonly assets: Assets | undefined
 	readonly cache: Cache | undefined
+	readonly crons: readonly string[] | undefined
 	readonly variables: Readonly<Record<string, string>>
 	// Names only: a release reads each value from the repository's vault.
 	readonly secrets: readonly string[]
