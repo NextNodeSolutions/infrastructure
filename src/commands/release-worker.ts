@@ -153,7 +153,7 @@ export async function releaseWorker(
 		declaration.secrets,
 		deployable.environment,
 	)
-	const { tags, backend, isFirstHostnameAttachment, retained } =
+	const { tags, backend, finishWww, isFirstHostnameAttachment, retained } =
 		await claimWorker(
 			account,
 			{ repository, repositoryId, deployable, declaration, plan },
@@ -180,13 +180,28 @@ export async function releaseWorker(
 		target: cloudflareWorkerTarget({ release, account, context, secrets }),
 	})
 	const facts = releasedWorkerFacts(released, headSha, release)
-	// Tag after health verification so a metadata failure cannot block rollback.
+	await confirmWorkerTags(account, deployable.name, { tags, facts })
+	return {
+		name: deployable.name,
+		url: released.url,
+		facts: [...facts, ...(await finishWww(context.declaredHostnames))],
+	}
+}
+
+// Tag after health verification so a metadata failure cannot block rollback.
+async function confirmWorkerTags(
+	account: Account,
+	worker: string,
+	{
+		tags,
+		facts,
+	}: { readonly tags: readonly string[]; readonly facts: readonly Fact[] },
+): Promise<void> {
 	try {
-		await tagWorker(account, deployable.name, tags)
+		await tagWorker(account, worker, tags)
 	} catch (error: unknown) {
 		throw new WorkerTagFailure(facts, error)
 	}
-	return { name: deployable.name, url: released.url, facts }
 }
 
 type Platform = {

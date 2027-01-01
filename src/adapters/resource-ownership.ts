@@ -52,16 +52,8 @@ async function reserveName(
 			`The ownership store refused to reserve ${key} (HTTP ${written.status})`,
 		)
 	}
-	const existing = await request(backend, 'GET', key)
-	if (!isSuccess(existing)) {
-		throw new Error(
-			`The ownership store refused to read ${key} (HTTP ${existing.status})`,
-		)
-	}
-	const holder = decode.string(
-		fieldsOf(existing, 'ownership record'),
-		'owner',
-	)
+	const holder = await claimHolder(backend, key)
+	if (!holder) throw new Error(`The ownership claim for ${key} disappeared`)
 	if (holder === owner) return
 	throw refusal(
 		file,
@@ -69,16 +61,34 @@ async function reserveName(
 	)
 }
 
+async function claimRecord(
+	backend: StateBackend,
+	key: string,
+): Promise<Reply | undefined> {
+	const reply = await request(backend, 'GET', key)
+	if (reply.status === NOT_FOUND) return undefined
+	if (isSuccess(reply)) return reply
+	throw new Error(
+		`The ownership store refused to read ${key} (HTTP ${reply.status})`,
+	)
+}
+
+export async function claimHolder(
+	backend: StateBackend,
+	key: string,
+): Promise<string | undefined> {
+	const record = await claimRecord(backend, key)
+	return (
+		record && decode.string(fieldsOf(record, 'ownership record'), 'owner')
+	)
+}
+
+// A claim is the record itself: one that exists is held, whatever it names as its owner.
 export async function isClaimed(
 	backend: StateBackend,
 	key: string,
 ): Promise<boolean> {
-	const reply = await request(backend, 'GET', key)
-	if (reply.status === NOT_FOUND) return false
-	if (isSuccess(reply)) return true
-	throw new Error(
-		`The ownership store refused to read ${key} (HTTP ${reply.status})`,
-	)
+	return Boolean(await claimRecord(backend, key))
 }
 
 export async function reserveOwnership(

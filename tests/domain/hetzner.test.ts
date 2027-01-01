@@ -109,6 +109,7 @@ describe('Hetzner nextnode.toml declarations and service graph', () => {
 			kind: 'hetzner',
 			vps: 'vps-1',
 			hostname: 'app.nextnode.fr',
+			www: true,
 			services: [
 				{
 					name: 'app',
@@ -154,6 +155,7 @@ describe('Hetzner nextnode.toml declarations and service graph', () => {
 			kind: 'hetzner',
 			vps: 'a',
 			hostname: 'shop.nextnode.fr',
+			www: true,
 			services: [
 				{
 					name: 'app',

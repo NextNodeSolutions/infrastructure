@@ -407,6 +407,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			],
 			buckets: [],
 			domain: undefined,
+			www: true,
 			healthPath: '/',
 			approval: true,
 		})
@@ -432,6 +433,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			databases: [],
 			buckets: [],
 			domain: undefined,
+			www: true,
 			healthPath: '/',
 			approval: true,
 		})
@@ -450,6 +452,7 @@ describe('deploy selection, commands, outputs, and summaries', () => {
 			databases: [],
 			buckets: [],
 			domain: undefined,
+			www: true,
 			healthPath: '/',
 			approval: true,
 		})
